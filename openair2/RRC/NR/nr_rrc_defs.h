@@ -167,8 +167,6 @@ typedef struct nr_handover_context_s nr_handover_context_t;
 typedef struct gNB_RRC_UE_s {
   time_t last_seen; // last time this UE has been accessed
 
-  NR_DRB_ToReleaseList_t            *DRB_ReleaseList;
-
   NR_SRB_INFO_TABLE_ENTRY Srb[NR_NUM_SRB];
   NR_MeasConfig_t                   *measConfig;
   nr_handover_context_t *ho_context;
@@ -390,6 +388,12 @@ typedef struct gNB_RRC_INST_s {
   nr_pdcp_configuration_t pdcp_config;
   nr_rlc_configuration_t rlc_config;
 } gNB_RRC_INST;
+
+typedef struct deliver_ue_ctxt_modification_data_t {
+  gNB_RRC_INST *rrc;
+  f1ap_ue_context_mod_req_t *modification_req;
+  sctp_assoc_t assoc_id;
+} deliver_ue_ctxt_modification_data_t;
 
 #define UE_LOG_FMT "(cellID %lx, UE ID %d RNTI %04x)"
 #define UE_LOG_ARGS(ue_context) (ue_context)->nr_cellid, (ue_context)->rrc_ue_id, (ue_context)->rnti
