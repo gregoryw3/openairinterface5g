@@ -1518,8 +1518,12 @@ void rrc_gNB_send_NGAP_PDUSESSION_RELEASE_RESPONSE(gNB_RRC_INST *rrc, gNB_RRC_UE
         DevAssert(resp->nb_of_pdusessions_released < NGAP_MAX_PDU_SESSION);
         resp->pdusession_release[resp->nb_of_pdusessions_released++].pdusession_id = pdusession->pdusession_id;
       }
-      session->status = PDU_SESSION_STATUS_RELEASED;
     }
+  }
+
+  for (int i = 0; i < resp->nb_of_pdusessions_released; ++i) {
+    rm_drbs(&UE->drbs, resp->pdusession_release[i].pdusession_id);
+    rm_pduSession(&UE->pduSessions, resp->pdusession_release[i].pdusession_id);
   }
 
   LOG_I(NR_RRC, "NGAP PDUSESSION RELEASE RESPONSE: rrc_ue_id %u release_pdu_sessions %d\n", resp->gNB_ue_ngap_id, resp->nb_of_pdusessions_released);
