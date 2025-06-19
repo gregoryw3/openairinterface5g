@@ -1403,7 +1403,7 @@ static void get_bwp_config(nr_mac_config_t *configuration)
               "Invalid number of additional BWPs %d\n",
               configuration->num_additional_bwps);
   for (int i = 0; i < configuration->num_additional_bwps; i++) {
-    configuration->bwp_config[i].id = i + 1;
+    configuration->bwp_config[i].id = *BWPParamList.paramarray[i][GNB_BWP_ID_IDX].iptr;;
     int bwp_start = *BWPParamList.paramarray[i][GNB_BWP_START_IDX].iptr;
     int bwp_size = *BWPParamList.paramarray[i][GNB_BWP_SIZE_IDX].iptr;
     configuration->bwp_config[i].location_and_bw = PRBalloc_to_locationandbandwidth(bwp_size, bwp_start);

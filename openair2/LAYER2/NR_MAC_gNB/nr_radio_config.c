@@ -1692,20 +1692,25 @@ static NR_BWP_Downlink_t *config_downlinkBWP(const NR_ServingCellConfigCommon_t 
                                              const NR_UE_NR_Capability_t *uecap,
                                              int dl_antenna_ports,
                                              bool force_256qam_off,
-                                             int bwp_loop,
+                                             int first_bwp,
                                              bool is_SA,
                                              const nr_mac_config_t *configuration)
 {
   NR_BWP_Downlink_t *bwp = calloc_or_fail(1, sizeof(*bwp));
   bwp->bwp_Common = calloc(1,sizeof(*bwp->bwp_Common));
-  if(configuration->num_additional_bwps > 0) {
-    const nr_bwp_config_t *bwp_config = &configuration->bwp_config[bwp_loop];
-    bwp->bwp_Id = bwp_config->id;
-    bwp->bwp_Common->genericParameters.locationAndBandwidth = bwp_config->location_and_bw;
-    bwp->bwp_Common->genericParameters.subcarrierSpacing = bwp_config->scs;
-    bwp->bwp_Common->genericParameters.cyclicPrefix = NULL;
-  } else {
-    bwp->bwp_Id=bwp_loop+1;
+  bool found = false;
+  for (int i = 0; i < configuration->num_additional_bwps; i++) {
+    if (configuration->bwp_config[i].id == first_bwp) {
+      bwp->bwp_Id = configuration->bwp_config[i].id;
+      bwp->bwp_Common->genericParameters.locationAndBandwidth = configuration->bwp_config[i].location_and_bw;
+      bwp->bwp_Common->genericParameters.subcarrierSpacing = configuration->bwp_config[i].scs;
+      bwp->bwp_Common->genericParameters.cyclicPrefix = NULL;
+      found = true;
+    }
+  }
+  if (!found) {
+    // default full BWP
+    bwp->bwp_Id = 1;
     bwp->bwp_Common->genericParameters.locationAndBandwidth = PRBalloc_to_locationandbandwidth(scc->downlinkConfigCommon->frequencyInfoDL->scs_SpecificCarrierList.list.array[0]->carrierBandwidth,0);
     bwp->bwp_Common->genericParameters.subcarrierSpacing = scc->downlinkConfigCommon->initialDownlinkBWP->genericParameters.subcarrierSpacing;
     bwp->bwp_Common->genericParameters.cyclicPrefix = scc->downlinkConfigCommon->initialDownlinkBWP->genericParameters.cyclicPrefix;
@@ -1798,7 +1803,7 @@ static NR_BWP_Downlink_t *config_downlinkBWP(const NR_ServingCellConfigCommon_t 
   return bwp;
 }
 
-static NR_BWP_Uplink_t *config_uplinkBWP(long bwp_loop,
+static NR_BWP_Uplink_t *config_uplinkBWP(long first_bwp,
                                          bool is_SA,
                                          int uid,
                                          int maxMIMO_Layers,
@@ -1808,13 +1813,19 @@ static NR_BWP_Uplink_t *config_uplinkBWP(long bwp_loop,
 {
   NR_BWP_Uplink_t *ubwp = calloc_or_fail(1, sizeof(*ubwp));
   ubwp->bwp_Common = calloc(1, sizeof(*ubwp->bwp_Common));
-  if(configuration->num_additional_bwps > 0) {
-    ubwp->bwp_Id = configuration->bwp_config[bwp_loop].id;
-    ubwp->bwp_Common->genericParameters.locationAndBandwidth = configuration->bwp_config[bwp_loop].location_and_bw;
-    ubwp->bwp_Common->genericParameters.subcarrierSpacing = configuration->bwp_config[bwp_loop].scs;
-    ubwp->bwp_Common->genericParameters.cyclicPrefix = NULL;
-  } else {
-    ubwp->bwp_Id=bwp_loop+1;
+  bool found = false;
+  for (int i = 0; i < configuration->num_additional_bwps; i++) {
+    if (configuration->bwp_config[i].id == first_bwp) {
+      ubwp->bwp_Id = configuration->bwp_config[i].id;
+      ubwp->bwp_Common->genericParameters.locationAndBandwidth = configuration->bwp_config[i].location_and_bw;
+      ubwp->bwp_Common->genericParameters.subcarrierSpacing = configuration->bwp_config[i].scs;
+      ubwp->bwp_Common->genericParameters.cyclicPrefix = NULL;
+      found = true;
+    }
+  }
+  if (!found) {
+    // default full BWP
+    ubwp->bwp_Id = 1;
     ubwp->bwp_Common->genericParameters.locationAndBandwidth = PRBalloc_to_locationandbandwidth(scc->uplinkConfigCommon->frequencyInfoUL->scs_SpecificCarrierList.list.array[0]->carrierBandwidth,0);
     ubwp->bwp_Common->genericParameters.subcarrierSpacing = scc->uplinkConfigCommon->initialUplinkBWP->genericParameters.subcarrierSpacing;
     ubwp->bwp_Common->genericParameters.cyclicPrefix = scc->uplinkConfigCommon->initialUplinkBWP->genericParameters.cyclicPrefix;
@@ -1860,7 +1871,7 @@ static NR_BWP_Uplink_t *config_uplinkBWP(long bwp_loop,
                                                    NULL,
                                                    curr_bwp,
                                                    uid,
-                                                   bwp_loop + 1,
+                                                   first_bwp,
                                                    maxMIMO_Layers,
                                                    configuration->minRXTXTIME,
                                                    configuration->do_SRS);
@@ -3495,10 +3506,7 @@ static NR_SpCellConfig_t *get_initial_SpCellConfig(int uid,
   }
 
   uint64_t bitmap = get_ssb_bitmap(scc);
-  int first_active_bwp = 0;
-  if (configuration->num_additional_bwps > 0)
-    first_active_bwp = configuration->first_active_bwp;
-
+  int first_active_bwp = configuration->first_active_bwp;
   asn1cCallocOne(configDedicated->firstActiveDownlinkBWP_Id, first_active_bwp);
   asn1cCallocOne(uplinkConfig->firstActiveUplinkBWP_Id, first_active_bwp);
   if (first_active_bwp == 0) {
@@ -3510,12 +3518,12 @@ static NR_SpCellConfig_t *get_initial_SpCellConfig(int uid,
                                                 NULL,
                                                 0,
                                                 false,
-                                                first_active_bwp - 1,
+                                                first_active_bwp,
                                                 true,
                                                 configuration);
     asn1cSeqAdd(&configDedicated->downlinkBWP_ToAddModList->list, bwp);
     uplinkConfig->uplinkBWP_ToAddModList = calloc(1, sizeof(*uplinkConfig->uplinkBWP_ToAddModList));
-    NR_BWP_Uplink_t *ubwp = config_uplinkBWP(first_active_bwp - 1, true, uid, maxMIMO_Layers, configuration, scc, NULL);
+    NR_BWP_Uplink_t *ubwp = config_uplinkBWP(first_active_bwp, true, uid, maxMIMO_Layers, configuration, scc, NULL);
     asn1cSeqAdd(&uplinkConfig->uplinkBWP_ToAddModList->list, ubwp);
   }
 
@@ -3817,14 +3825,14 @@ NR_CellGroupConfig_t * update_cellGroupConfig_for_BWP_switch(NR_CellGroupConfig_
                                                    uecap,
                                                    pdsch_AntennaPorts,
                                                    configuration->force_256qam_off,
-                                                   new_bwp - 1,
+                                                   new_bwp,
                                                    true,
                                                    configuration);
     asn1cSeqAdd(&configDedicated->downlinkBWP_ToAddModList->list, dl_bwp);
 
     if (!uplinkConfig->uplinkBWP_ToAddModList)
       uplinkConfig->uplinkBWP_ToAddModList = calloc_or_fail(1, sizeof(*uplinkConfig->uplinkBWP_ToAddModList));
-    NR_BWP_Uplink_t *ul_bwp = config_uplinkBWP(new_bwp - 1, true, uid, ul_maxMIMO_Layers, configuration, scc, uecap);
+    NR_BWP_Uplink_t *ul_bwp = config_uplinkBWP(new_bwp, true, uid, ul_maxMIMO_Layers, configuration, scc, uecap);
     asn1cSeqAdd(&uplinkConfig->uplinkBWP_ToAddModList->list, ul_bwp);
   }
 
@@ -4064,44 +4072,34 @@ NR_CellGroupConfig_t *get_default_secondaryCellGroup(const NR_ServingCellConfigC
                                                 configuration->do_SRS);
 
   // Downlink BWPs
-  int n_dl_bwp = 1;
-  int firstActiveDownlinkBWP_Id = 1;
-  if (configuration->num_additional_bwps > 0) {
-    n_dl_bwp = configuration->num_additional_bwps;
-    firstActiveDownlinkBWP_Id = configuration->first_active_bwp;
-  }
+  int firstActiveDownlinkBWP_Id = configuration->first_active_bwp;
   configDedicated->downlinkBWP_ToAddModList = calloc(1, sizeof(*configDedicated->downlinkBWP_ToAddModList));
-  for (int bwp_loop = 0; bwp_loop < n_dl_bwp; bwp_loop++) {
-    NR_BWP_Downlink_t *bwp = config_downlinkBWP(servingcellconfigcommon,
-                                                uecap,
-                                                dl_antenna_ports,
-                                                configuration->force_256qam_off,
-                                                bwp_loop,
-                                                false,
-                                                configuration);
+  NR_BWP_Downlink_t *bwp = config_downlinkBWP(servingcellconfigcommon,
+                                              uecap,
+                                              dl_antenna_ports,
+                                              configuration->force_256qam_off,
+                                              firstActiveDownlinkBWP_Id,
+                                              false,
+                                              configuration);
     asn1cSeqAdd(&configDedicated->downlinkBWP_ToAddModList->list, bwp);
     configDedicated->firstActiveDownlinkBWP_Id = calloc(1, sizeof(*configDedicated->firstActiveDownlinkBWP_Id));
     *configDedicated->firstActiveDownlinkBWP_Id = firstActiveDownlinkBWP_Id;
     configDedicated->defaultDownlinkBWP_Id = calloc(1, sizeof(*configDedicated->defaultDownlinkBWP_Id));
     *configDedicated->defaultDownlinkBWP_Id = 1;
-  }
 
   // Uplink BWPs
-  int n_ul_bwp = 1;
-  int firstActiveUplinkBWP_Id = 1;
-  if (configuration->num_additional_bwps > 0) {
-    n_ul_bwp = configuration->num_additional_bwps;
-    firstActiveUplinkBWP_Id = configuration->first_active_bwp;
-  }
-  if (n_ul_bwp > 0) {
-    ulConfig->uplinkBWP_ToAddModList = calloc(1, sizeof(*ulConfig->uplinkBWP_ToAddModList));
-    for (int bwp_loop = 0; bwp_loop < n_ul_bwp; bwp_loop++) {
-      NR_BWP_Uplink_t *ubwp = config_uplinkBWP(bwp_loop, false, uid, maxMIMO_Layers, configuration, servingcellconfigcommon, uecap);
-      asn1cSeqAdd(&ulConfig->uplinkBWP_ToAddModList->list, ubwp);
-    }
-    ulConfig->firstActiveUplinkBWP_Id = calloc(1, sizeof(*ulConfig->firstActiveUplinkBWP_Id));
-    *ulConfig->firstActiveUplinkBWP_Id = firstActiveUplinkBWP_Id;
-  }
+  int firstActiveUplinkBWP_Id = configuration->first_active_bwp;
+  ulConfig->uplinkBWP_ToAddModList = calloc(1, sizeof(*ulConfig->uplinkBWP_ToAddModList));
+  NR_BWP_Uplink_t *ubwp = config_uplinkBWP(firstActiveUplinkBWP_Id,
+                                           false,
+                                           uid,
+                                           maxMIMO_Layers,
+                                           configuration,
+                                           servingcellconfigcommon,
+                                           uecap);
+  asn1cSeqAdd(&ulConfig->uplinkBWP_ToAddModList->list, ubwp);
+  ulConfig->firstActiveUplinkBWP_Id = calloc(1, sizeof(*ulConfig->firstActiveUplinkBWP_Id));
+  *ulConfig->firstActiveUplinkBWP_Id = firstActiveUplinkBWP_Id;
 
   configDedicated->bwp_InactivityTimer = NULL;
   configDedicated->downlinkBWP_ToReleaseList = NULL;
