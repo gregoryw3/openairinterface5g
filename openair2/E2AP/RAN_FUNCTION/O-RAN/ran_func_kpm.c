@@ -437,6 +437,16 @@ bool read_kpm_sm(void* data)
   return true;
 }
 
+static const char* kpm_node_meas_du[] = {
+  "CARR.PDSCHMCSDist",
+  NULL,
+};
+
+static const char* kpm_node_meas_gnb[] = {
+  "CARR.PDSCHMCSDist",
+  NULL,
+};
+
 static const char* kpm_meas_du[] = {
   "DRB.RlcSduDelayDl",
   "DRB.UEThpDl",
@@ -479,35 +489,71 @@ static const meas_list ran_def_kpm[END_NGRAN_NODE_TYPE] = {
     kpm_meas_cuup,
 };
 
-void read_kpm_setup_sm(void* e2ap)
+static const meas_list ran_def_kpm_node[END_NGRAN_NODE_TYPE] = {
+    NULL,
+    NULL,
+    kpm_node_meas_gnb,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    kpm_node_meas_du,
+    NULL,
+    NULL,
+    NULL,
+};
+
+static ric_report_style_item_t* fill_kpm_def_report_style_1(const ngran_node_t node_type)
 {
-  assert(e2ap != NULL);
-//  assert(e2ap->type == KPM_V3_0_AGENT_IF_E2_SETUP_ANS_V0);
+  const char** kpm_node_meas = ran_def_kpm_node[node_type];
+  if (kpm_node_meas == NULL) return NULL;
+  size_t sz = 0;
+  while (kpm_node_meas[sz] != NULL) {
+    sz++;
+  }
 
-  kpm_e2_setup_t* kpm = (kpm_e2_setup_t*)(e2ap);
+  ric_report_style_item_t *report_item = calloc(1, sizeof(ric_report_style_item_t));
+  assert(report_item != NULL && "Memory exhausted");
 
-  /* Fill the RAN Function Definition with currently supported measurements */
-  
-  // RAN Function Name is already filled in fill_ran_function_name() in kpm_sm_agent.c
+  report_item->report_style_type = STYLE_1_RIC_SERVICE_REPORT;
+  const char report_style_name[] = "E2 Node Measurement";
+  report_item->report_style_name = cp_str_to_ba(report_style_name);
+  report_item->act_def_format_type = FORMAT_1_ACTION_DEFINITION;
 
-  // Fill supported measurements depending on the E2 node
-  // [1, 65535]
-  // 3GPP TS 28.552
-  const ngran_node_t node_type = get_e2_node_type();
+  report_item->meas_info_for_action_lst_len = sz;
+  report_item->meas_info_for_action_lst = calloc(sz, sizeof(meas_info_for_action_lst_t));
+  assert(report_item->meas_info_for_action_lst != NULL && "Memory exhausted");
+
+  for(size_t i = 0; i < sz; i++) {
+    meas_info_for_action_lst_t* meas_item = &report_item->meas_info_for_action_lst[i];
+    // 8.3.9
+    meas_item->name = cp_str_to_ba(kpm_node_meas[i]);
+
+    // 8.3.10  -  OPTIONAL
+    meas_item->id = NULL;
+
+    // 8.3.26  -  OPTIONAL
+    meas_item->bin_range_def = NULL;
+  }
+
+  // Supported RIC Indication Formats
+  report_item->ind_hdr_format_type = FORMAT_1_INDICATION_HEADER;  // 8.3.5
+  report_item->ind_msg_format_type = FORMAT_1_INDICATION_MESSAGE;  // 8.3.5
+
+  return report_item;
+}
+
+static ric_report_style_item_t* fill_kpm_def_report_style_4(const ngran_node_t node_type)
+{
   const char** kpm_meas = ran_def_kpm[node_type];
-  if (kpm_meas == NULL) return; // e.g. CU-CP node, doesn't support any measurements
+  if (kpm_meas == NULL) return NULL;
   size_t sz = 0;
   while (kpm_meas[sz] != NULL) {
     sz++;
   }
 
-  // Sequence of Report styles
-  const size_t sz_report = 1;
-  kpm->ran_func_def.sz_ric_report_style_list = sz_report;
-  kpm->ran_func_def.ric_report_style_list = calloc(sz_report, sizeof(ric_report_style_item_t));
-  assert(kpm->ran_func_def.ric_report_style_list != NULL && "Memory exhausted");
-
-  ric_report_style_item_t* report_item = &kpm->ran_func_def.ric_report_style_list[0];
+  ric_report_style_item_t *report_item = calloc(1, sizeof(ric_report_style_item_t));
+  assert(report_item != NULL && "Memory exhausted");
 
   report_item->report_style_type = STYLE_4_RIC_SERVICE_REPORT;
   const char report_style_name[] = "Common Condition-based, UE-level Measurement";
@@ -528,7 +574,45 @@ void read_kpm_setup_sm(void* e2ap)
 
     // 8.3.26  -  OPTIONAL
     meas_item->bin_range_def = NULL;
-  } 
+  }
+
+  // Supported RIC Indication Formats
+  report_item->ind_hdr_format_type = FORMAT_1_INDICATION_HEADER;  // 8.3.5
+  report_item->ind_msg_format_type = FORMAT_3_INDICATION_MESSAGE;  // 8.3.5
+
+  return report_item;
+}
+
+void read_kpm_setup_sm(void* e2ap)
+{
+  assert(e2ap != NULL);
+//  assert(e2ap->type == KPM_V3_0_AGENT_IF_E2_SETUP_ANS_V0);
+
+  kpm_e2_setup_t* kpm = (kpm_e2_setup_t*)(e2ap);
+
+  /* Fill the RAN Function Definition with currently supported measurements */
+
+  // RAN Function Name is already filled in fill_ran_function_name() in kpm_sm_agent.c
+
+  // Fill supported measurements depending on the E2 node
+  // [1, 65535]
+  // 3GPP TS 28.552
+  const ngran_node_t node_type = get_e2_node_type();
+  ric_report_style_item_t *report_item_style_4 = fill_kpm_def_report_style_4(node_type);
+  ric_report_style_item_t *report_item_style_1 = fill_kpm_def_report_style_1(node_type);
+  if (report_item_style_4 == NULL && report_item_style_1 == NULL) {
+    return; // e.g. CU-CP node, doesn't support any measurements
+  } else if (report_item_style_4 != NULL && report_item_style_1 == NULL) {
+    kpm->ran_func_def.sz_ric_report_style_list = 1;
+    kpm->ran_func_def.ric_report_style_list = report_item_style_4;
+  } else if (report_item_style_4 == NULL && report_item_style_1 != NULL) {
+    kpm->ran_func_def.sz_ric_report_style_list = 1;
+    kpm->ran_func_def.ric_report_style_list = report_item_style_1;
+  } else {
+    kpm->ran_func_def.sz_ric_report_style_list = 2;
+    kpm->ran_func_def.ric_report_style_list[0] = *report_item_style_4;
+    kpm->ran_func_def.ric_report_style_list[1] = *report_item_style_1;
+  }
 
   // Sequence of Event Trigger styles
   const size_t sz_ev_tr = 1;
@@ -542,10 +626,6 @@ void read_kpm_setup_sm(void* e2ap)
   const char ev_style_name[] = "Periodic Report";
   ev_tr_item->style_name = cp_str_to_ba(ev_style_name);
   ev_tr_item->format_type = FORMAT_1_RIC_EVENT_TRIGGER;
-
-  // Supported RIC Indication Formats
-  report_item->ind_hdr_format_type = FORMAT_1_INDICATION_HEADER;  // 8.3.5
-  report_item->ind_msg_format_type = FORMAT_3_INDICATION_MESSAGE;  // 8.3.5
 
   // E2 Setup Request is sent periodically until the connection is established
   // RC subscritpion data should be initialized only once
