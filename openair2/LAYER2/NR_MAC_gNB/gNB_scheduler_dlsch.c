@@ -1397,3 +1397,4 @@ void nr_schedule_ue_spec(module_id_t module_id,
   gNB_mac->pre_processor_dl(gNB_mac, &pdsch);
 
 }
+

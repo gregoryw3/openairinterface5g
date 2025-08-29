@@ -2733,3 +2733,4 @@ void nr_schedule_ulsch(module_id_t module_id, frame_t frame, slot_t slot, nfapi_
 
   nr_mac->pre_processor_ul(nr_mac, &pusch);
 }
+
