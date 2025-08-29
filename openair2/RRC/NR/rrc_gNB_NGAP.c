@@ -463,6 +463,8 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
     UE->initial_pdus = calloc_or_fail(UE->n_initial_pdu, sizeof(*UE->initial_pdus));
     for (int i = 0; i < UE->n_initial_pdu; ++i)
       cp_pdusession_resource_item_to_pdusession(&UE->initial_pdus[i], &req->pdusession[i]);
+    UE->ambr.dl_br = req->has_ue_ambr ? req->ue_ambr.br_dl : 0;
+    UE->ambr.ul_br = req->has_ue_ambr ? req->ue_ambr.br_ul : 0;
   }
 
   /* security */
@@ -486,7 +488,7 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
       // in handle_rrcReconfigurationComplete() to know that we need to send a
       // Initial context setup response message
       nr_rrc_add_bearers(rrc, UE, UE->n_initial_pdu, UE->initial_pdus);
-      if (!trigger_bearer_setup(rrc, UE, 0)) {
+      if (!trigger_bearer_setup(rrc, UE, UE->ambr.dl_br)) {
         LOG_W(NR_RRC, "UE %d: reject PDU Session Setup in Initial Context Setup Response\n", UE->rrc_ue_id);
         ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RESOURCES_NOT_AVAILABLE_FOR_THE_SLICE};
         send_ngap_initial_context_setup_resp_fail(rrc->module_id, req, cause);
