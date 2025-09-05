@@ -316,7 +316,7 @@ void nr_feptx_tp(RU_t *ru, int frame_tx, int slot)
 }
 
 // core RX FEP routine, called by threads in RU thread-pool
-void nr_fep(void* arg)
+static void nr_fep(void *arg)
 {
   feprx_cmd_t *feprx_cmd = (feprx_cmd_t *)arg;
   RU_t *ru = feprx_cmd->ru;

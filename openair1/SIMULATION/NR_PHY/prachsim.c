@@ -791,7 +791,7 @@ int main(int argc, char **argv){
                            .nb_rx = gNB->gNB_config.carrier_config.num_rx_ant.value,
                            .Xu = gNB->X_u,
                            .rx_prach = &gNB->rx_prach};
-        rx_nr_prach_ru(&in, ru->common.rxdata, ru->nr_frame_parms, ru->N_TA_offset);
+        rx_nr_prach_ru(&in, ru->common.rxdata, ru->nr_frame_parms, ru->N_TA_offset, ru->dft_in_levdB);
         if (n_frames == 1)
           LOG_I(PHY,
                 "ncs %d,num_seq %d\n",

@@ -45,7 +45,7 @@ void nr_symbol_fep(const NR_DL_FRAME_PARMS *frame_parms,
   dft_size_idx_t dftsize = get_dft(frame_parms->ofdm_symbol_size);
   for (unsigned char aa = 0; aa < frame_parms->nb_antennas_rx; aa++) {
     if (dft_stats) start_meas(dft_stats);
-    dft(dftsize, (int16_t *)rxdata[aa], (int16_t *)rxdataF[aa], 1);
+    dft(dftsize, (int16_t *)rxdata[aa], (int16_t *)rxdataF[aa], get_dft_scaling(frame_parms->ofdm_symbol_size,1));
     if (dft_stats) stop_meas(dft_stats);
 
     const bool is_sl = (link_type == link_type_sl);
@@ -147,6 +147,7 @@ int nr_slot_fep_ul(NR_DL_FRAME_PARMS *frame_parms,
   unsigned int nb_prefix_samples0 = frame_parms->nb_prefix_samples0;
 
   dft_size_idx_t dftsize = get_dft(frame_parms->ofdm_symbol_size);
+  const uint32_t *scaling_sched = get_dft_scaling(frame_parms->ofdm_symbol_size, levdB);
   // This is for misalignment issues
   int32_t tmp_dft_in[8192] __attribute__ ((aligned (32)));
 
@@ -187,10 +188,7 @@ int nr_slot_fep_ul(NR_DL_FRAME_PARMS *frame_parms,
 
   }
 
-  dft(dftsize,
-      rxdata_ptr,
-      (int16_t *)&rxdataF[symbol * frame_parms->ofdm_symbol_size],
-      1);
+  dft(dftsize, rxdata_ptr, (int16_t *)&rxdataF[symbol * frame_parms->ofdm_symbol_size], scaling_sched);
 
   return 0;
 }
