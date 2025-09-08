@@ -28,6 +28,8 @@ typedef struct {
   // SDAP Headers
   bool header_dl_absent;
   bool header_ul_absent;
+  // Default DRB
+  int default_drb;
 } nr_sdap_configuration_t;
 
 #endif /* _NR_SDAP_CONFIGURATION_H_ */

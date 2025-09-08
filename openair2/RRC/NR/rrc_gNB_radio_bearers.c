@@ -485,6 +485,10 @@ void nr_rrc_add_bearers(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, int n, pdusession_t
       // Assign the DRB ID to the QoS flow
       qos->drb_id = drb_id;
 
+      /* Set default DRB to the first one added in current PDU Session */
+      if (!sessions[i].sdap_config.default_drb)
+        sessions[i].sdap_config.default_drb = drb_id;
+
       LOG_I(NR_RRC,
             "UE %d: assigned DRB %d to QFI %d (5QI %ld) in PDU session %d\n",
             UE->rrc_ue_id,
