@@ -106,16 +106,19 @@ typedef struct Gtpv1uExtHeader {
 #define GTP_END_MARKER (254)
 #define GTP_GPDU (255)
 
-// GTP bearer context: for sending data
-typedef struct gtpv1u_bearer_s {
-  int sock_fd;
-  struct sockaddr_storage ip;
-  teid_t teid_incoming;
-  teid_t teid_outgoing;
-  uint16_t seqNum;
-  uint8_t npduNum;
-  int32_t nru_sequence_number;
-  int outgoing_qfi;
+  // Custom defines
+#define NO_QFI (-1) // use when no UL PDU Session Information (no N3)
+#define NO_RB_ID (0x100) // use when SDAP (callback will fetch the bearer from the QFI)
+
+  // GTP bearer context: for sending data
+  typedef struct gtpv1u_bearer_s {
+    int sock_fd;
+    struct sockaddr_storage ip;
+    teid_t teid_incoming;
+    teid_t teid_outgoing;
+    uint16_t seqNum;
+    uint8_t npduNum;
+    int32_t nru_sequence_number;
 } gtpv1u_bearer_t;
 
 typedef struct {
@@ -124,9 +127,11 @@ typedef struct {
 
 typedef struct {
   ue_id_t ue_id;
-  ebi_t incoming_rb_id;
+  ebi_t incoming_rb_id; // PDCP
   gtpCallback callBack;
   teid_t outgoing_teid;
+  gtpv1u_rb_t rbs[NR_GTPV1U_MAX_BEARERS_PER_UE]; // SDAP
+  uint8_t n_rbs;
   gtpCallbackSDAP callBackSDAP;
   int pdusession_id;
 } ueidData_t;
@@ -311,6 +316,7 @@ static int gtpv1uCreateAndSendMsg(gtpv1u_bearer_t *bearer,
 static void _gtpv1uSendDirect(instance_t instance,
                               ue_id_t ue_id,
                               int bearer_id,
+                              int qfi,
                               uint8_t *buf,
                               size_t len,
                               bool seqNumFlag,
@@ -351,23 +357,19 @@ static void _gtpv1uSendDirect(instance_t instance,
 
   int extension_count = 0;
   gtpu_extension_header_t ext[2];
-  if (bearer.outgoing_qfi != -1) {
-    /* 29.281 Figure 5.2.1-3 note 4 says PDU Session Container must come first.
-     * GTPU_EXT_UL_PDU_SESSION_INFORMATION is within a PDU Session Container
-     * so it must be put before any other extension.
-     */
-    ext[extension_count] = {
-      .type = GTPU_EXT_UL_PDU_SESSION_INFORMATION,
-      .ul_pdu_session_information = {
-        .qmp = false,
-        .dl_delay_ind = false,
-        .ul_delay_ind = false,
-        .snp = false,
-        .n3n9_delay_ind = false,
-        .new_ie_flag = false,
-        .qfi = bearer.outgoing_qfi
-      }
-    };
+  if (qfi != NO_QFI) {
+    /* 29.281 Figure 5.2.1-3 note 4 says: For a GTP-PDU with several Extension Headers,
+      the PDU Session Container should be the first Extension Header */
+    ext[extension_count] = {.type = GTPU_EXT_UL_PDU_SESSION_INFORMATION,
+                            .ul_pdu_session_information = {
+                                .qmp = false,
+                                .dl_delay_ind = false,
+                                .ul_delay_ind = false,
+                                .snp = false,
+                                .n3n9_delay_ind = false,
+                                .new_ie_flag = false,
+                                .qfi = qfi,
+                            }};
     extension_count++;
   }
 
@@ -400,6 +402,11 @@ static void _gtpv1uSendDirect(instance_t instance,
                          extension_count);
 }
 
+void gtpv1uSendDirectWithQFI(instance_t instance, ue_id_t ue_id, int bearer_id, int qfi, uint8_t *buf, size_t len)
+{
+  _gtpv1uSendDirect(instance, ue_id, bearer_id, qfi, buf, len, false, false, -1);
+}
+
 void gtpv1uSendDirect(instance_t instance,
                       ue_id_t ue_id,
                       int bearer_id,
@@ -408,14 +415,7 @@ void gtpv1uSendDirect(instance_t instance,
                       bool seqNumFlag,
                       bool npduNumFlag)
 {
-  _gtpv1uSendDirect(instance,
-                    ue_id,
-                    bearer_id,
-                    buf,
-                    len,
-                    seqNumFlag,
-                    npduNumFlag,
-                    -1);
+  _gtpv1uSendDirect(instance, ue_id, bearer_id, NO_QFI, buf, len, seqNumFlag, npduNumFlag, -1);
 }
 
 void gtpv1uSendDirectWithNRUSeqNum(instance_t instance,
@@ -441,14 +441,7 @@ void gtpv1uSendDirectWithNRUSeqNum(instance_t instance,
 
   pthread_mutex_unlock(&globGtp.gtp_lock);
 
-  _gtpv1uSendDirect(instance,
-                    ue_id,
-                    bearer_id,
-                    buf,
-                    len,
-                    false,
-                    false,
-                    nru_seqnum);
+  _gtpv1uSendDirect(instance, ue_id, bearer_id, NO_QFI, buf, len, false, false, nru_seqnum);
 }
 
 static void fillDlDeliveryStatusReport(gtpu_extension_header_t *ext, uint32_t RLC_buffer_availability, uint32_t NR_PDCP_PDU_SN)
@@ -655,9 +648,10 @@ void GtpuUpdateTunnelOutgoingAddressAndTeid(instance_t instance,
 teid_t newGtpuCreateTunnel(instance_t instance,
                            ue_id_t ue_id,
                            int incoming_bearer_id,
+                           uint8_t n_bearers,
+                           const gtpv1u_rb_t *bearers,
                            int outgoing_bearer_id,
                            teid_t outgoing_teid,
-                           int outgoing_qfi,
                            transport_layer_addr_t remoteAddr,
                            gtpCallback callBack,
                            gtpCallbackSDAP callBackSDAP)
@@ -689,8 +683,16 @@ teid_t newGtpuCreateTunnel(instance_t instance,
     .sock_fd = (int) compatInst(instance), // avoid warning on narrowing conversion: instance is long, sock_fd is int
     .teid_incoming = incoming_teid,
     .teid_outgoing = outgoing_teid,
-    .outgoing_qfi = outgoing_qfi,
   };
+
+  if (n_bearers) {
+    DevAssert(incoming_bearer_id == NO_RB_ID);
+    DevAssert(globGtp.te2ue_mapping[incoming_teid].n_rbs + n_bearers <= NR_GTPV1U_MAX_BEARERS_PER_UE);
+    for (int i = 0; i < n_bearers; i++) {
+      DevAssert(bearers[i].n_qfis <= MAX_QOS_FLOWS);
+      globGtp.te2ue_mapping[incoming_teid].rbs[globGtp.te2ue_mapping[incoming_teid].n_rbs++] = bearers[i];
+    }
+  }
 
   int addrs_length_in_bytes = remoteAddr.length / 8;
   struct sockaddr_in *sa4 = (struct sockaddr_in *)&bearer.ip;
@@ -756,9 +758,10 @@ int gtpv1u_create_s1u_tunnel(instance_t instance,
     teid_t teid = newGtpuCreateTunnel(compatInst(instance),
                                       create_tunnel_req->rnti,
                                       incoming_rb_id,
+                                      0,
+                                      NULL,
                                       create_tunnel_req->eps_bearer_id[i],
                                       create_tunnel_req->sgw_S1u_teid[i],
-                                      -1, // no pdu session in 4G
                                       create_tunnel_req->sgw_addr[i],
                                       callBack,
                                       NULL);
@@ -837,9 +840,10 @@ int gtpv1u_create_ngu_tunnel(const instance_t instance,
   teid_t teid = newGtpuCreateTunnel(instance,
                                     create_tunnel_req->ue_id,
                                     create_tunnel_req->incoming_rb_id,
+                                    create_tunnel_req->n_rbs,
+                                    create_tunnel_req->bearers,
                                     create_tunnel_req->pdusession_id,
                                     create_tunnel_req->outgoing_teid,
-                                    create_tunnel_req->outgoing_qfi,
                                     create_tunnel_req->dst_addr,
                                     callBack,
                                     callBackSDAP);
@@ -1196,7 +1200,7 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
   // manyother attributes may come from create tunnel
   protocol_ctxt_t ctxt = { .enb_flag = 1, .rntiMaybeUEid = uedata.ue_id, };
   const srb_flag_t srb_flag = SRB_FLAG_NO;
-  const rb_id_t rb_id = uedata.incoming_rb_id;
+  rb_id_t rb_id = uedata.incoming_rb_id; // default to PDCP bearer, overwrite if SDAP
   const mui_t mui = RLC_MUI_UNDEFINED;
   const confirm_t confirm = RLC_SDU_CONFIRM_NO;
   const sdu_size_t sdu_buffer_size = msgBufLen - offset;
@@ -1207,6 +1211,17 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
 
   if (sdu_buffer_size > 0) {
     if (qfi != -1 && uedata.callBackSDAP) {
+      bool found = false;
+      for (int i = 0; i < uedata.n_rbs && !found; i++) {
+        for (int j = 0; j < uedata.rbs[i].n_qfis && !found; j++) {
+          if (uedata.rbs[i].qfi[j] == qfi) {
+            rb_id = uedata.rbs[i].rb_id;
+            found = true;
+            break;
+          }
+        }
+      }
+      DevAssert(rb_id != NO_RB_ID);
       if (!uedata.callBackSDAP(&ctxt,
                                        uedata.ue_id,
                                        srb_flag,

@@ -223,9 +223,11 @@ static void nr_sdap_rx_entity(nr_sdap_entity_t *entity,
   int offset=0;
 
   if (is_gnb) { // gNB
+    int qfi = -1;
     if (has_sdap_rx) { // Handling the SDAP Header
       offset = SDAP_HDR_LENGTH;
       nr_sdap_ul_hdr_t *sdap_hdr = (nr_sdap_ul_hdr_t *)buf;
+      qfi = sdap_hdr->QFI;
       LOG_D(SDAP, "RX Entity Received QFI:    %u\n", sdap_hdr->QFI);
       LOG_D(SDAP, "RX Entity Received R bit:  %u\n", sdap_hdr->R);
       LOG_D(SDAP, "RX Entity Received DC bit: %u\n", sdap_hdr->DC);
@@ -248,7 +250,7 @@ static void nr_sdap_rx_entity(nr_sdap_entity_t *entity,
     LOG_D(SDAP, "sending message to gtp size %ld\n", gtp_len);
     // very very dirty hack gloabl var N3GTPUInst
     instance_t inst = *N3GTPUInst;
-    gtpv1uSendDirect(inst, ue_id, pdusession_id, gtp_buf, gtp_len, false, false);
+    gtpv1uSendDirectWithQFI(inst, ue_id, pdusession_id, qfi, gtp_buf, gtp_len);
   } else { //nrUE
     /*
      * TS 37.324 5.2 Data transfer

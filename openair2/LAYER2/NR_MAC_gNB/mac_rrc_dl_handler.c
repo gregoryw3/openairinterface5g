@@ -56,15 +56,11 @@ static instance_t get_f1_gtp_instance(void)
 /** @brief Fill and send request to create GTP-U tunnel on F1 */
 static f1ap_up_tnl_t drb_gtpu_create(const instance_t instance, const gtpv1u_gnb_create_tunnel_req_t *req, gtpCallback callBack)
 {
+  DevAssert(req->n_rbs == 1);
   f1ap_up_tnl_t out = {0};
   gtpv1u_gnb_create_tunnel_resp_t resp = {0};
 
-  LOG_D(E1AP,
-        "Incoming RB %d / Outgoing RB %d - UL TEID %d QFI %d\n",
-        req->incoming_rb_id,
-        req->pdusession_id,
-        req->outgoing_teid,
-        req->outgoing_qfi);
+  LOG_D(E1AP, "Incoming RB %d / Outgoing RB %d - UL TEID %d\n", req->bearers[0].rb_id, req->pdusession_id, req->outgoing_teid);
 
   // we use gtpv1u_create_ngu_tunnel because it returns the interface
   // address and port of the interface; apart from that, we also might call
@@ -345,14 +341,14 @@ static int handle_ue_context_drbs_setup(NR_UE_info_t *UE,
     // just put same number of tunnels in DL as in UL
     DevAssert(drb->up_ul_tnl_len == 1);
     resp_drb->up_dl_tnl_len = drb->up_ul_tnl_len;
-
+    // F1-U tunnel setup: 1 tunnel per DRB, without QFI marking
     if (f1inst >= 0) { // we actually use F1-U
       // F1 GTP-U Tunnel Request for 1 DRB
       gtpv1u_gnb_create_tunnel_req_t req = {.ue_id = UE->rnti,
                                             .outgoing_teid = drb->up_ul_tnl[0].teid,
-                                            .outgoing_qfi = -1, // don't put PDU session marker in F1 GTP
                                             .pdusession_id = drb->id,
                                             .incoming_rb_id = drb->id,
+                                            .n_rbs = 0, // no PDU session marker in F1 GTP
                                             .dst_addr.length = 32};
       memcpy(&req.dst_addr.buffer, &drb->up_ul_tnl[0].tl_address, sizeof(uint8_t) * 4); // only IPv4 now
       resp_drb->up_dl_tnl[0] = drb_gtpu_create(f1inst, &req, DURecvCb);

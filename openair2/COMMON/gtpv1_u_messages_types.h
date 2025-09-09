@@ -154,18 +154,28 @@ typedef struct {
   char                  localPortStr[256];
 } Gtpv1uReq;
 
+/** @brief Bearer within the GTP-U tunnel */
+typedef struct {
+  // Outgoing QFIs for current bearer (applies to N3-U)
+  uint8_t n_qfis;
+  uint8_t qfi[MAX_QOS_FLOWS];
+  // Bearer ID
+  uint8_t rb_id;
+} gtpv1u_rb_t;
+
 /** @brief GTP-U Create Tunnel Request */
 typedef struct gtpv1u_gnb_create_tunnel_req_s {
   // UE ID
   ue_id_t ue_id;
   // Outgoing TEID for the GTP tunnel
   teid_t outgoing_teid;
-  // Outgoing QFI
-  int outgoing_qfi;
   // PDU Session ID
   int pdusession_id;
   // Incoming RB
   ebi_t incoming_rb_id;
+  // Radio bearers
+  uint8_t n_rbs;
+  gtpv1u_rb_t bearers[NR_GTPV1U_MAX_BEARERS_PER_UE];
   // Destination TL address
   transport_layer_addr_t dst_addr;
 } gtpv1u_gnb_create_tunnel_req_t;
