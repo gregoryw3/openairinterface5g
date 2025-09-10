@@ -197,13 +197,11 @@ void e1_bearer_context_setup(const e1ap_bearer_setup_req_t *req)
     pdu_session_setup_t *resp_pdu = resp.pduSession + i;
     resp_pdu->id = req_pdu->sessionId;
     resp_pdu->numDRBSetup = req_pdu->numDRB2Setup;
-    DevAssert(req_pdu->numDRB2Setup == 1);
-    const DRB_nGRAN_to_setup_t *req_drb = &req_pdu->DRBnGRanList[0];
-
     /* Loop though the number of DRB to setup
      * if required, for each DRB a F1-U GTP-U Tunnel Create Request
      * and fill the relevant item in E1 Bearer Setup Response */
     for (int d = 0; d < resp_pdu->numDRBSetup; d++) {
+      const DRB_nGRAN_to_setup_t *req_drb = &req_pdu->DRBnGRanList[d];
       DRB_nGRAN_setup_t *resp_drb = &resp_pdu->DRBnGRanList[d];
       resp_drb->id = bearers[d].rb_id = req_drb->id;
       process_e1_qos_flows_to_setup(&bearers[n_bearers++], resp_drb, req_drb);

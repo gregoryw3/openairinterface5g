@@ -82,16 +82,20 @@ static int fill_drb_to_be_setup(const gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, f1ap_
 
     drb->qos_choice = F1AP_QOS_CHOICE_NR;
     drb->nr.nssai = pdu->param.nssai;
-    drb->nr.flows_len = 1;
-    drb->nr.flows = calloc_or_fail(1, sizeof(*drb->nr.flows));
 
-    // Find the QoS flow associated with this DRB
-    // Since we don't have QFI mapping in the new structure, we'll use the first QoS flow
-    AssertFatal(seq_arr_size(&pdu->param.qos) == 1, "only 1 Qos flow supported\n");
-    nr_rrc_qos_t *qos_param = (nr_rrc_qos_t *)seq_arr_at(&pdu->param.qos, 0);
-    DevAssert(qos_param->qos.qfi > 0);
-    drb->nr.flows[0].qfi = qos_param->qos.qfi;
-    drb->nr.flows[0].param = get_qos_char_from_qos_flow_param(&qos_param->qos);
+    // QoS handling
+    rrc_pdu_session_param_t *session = find_pduSession_from_drbId(ue, drb->id);
+    DevAssert(session);
+    drb->nr.flows = calloc_or_fail(1, sizeof(*drb->nr.flows));
+    FOR_EACH_SEQ_ARR(nr_rrc_qos_t *, qos_session, &session->param.qos) {
+      if (qos_session->drb_id != drb->id)
+        continue;
+      int qfi = qos_session->qos.qfi;
+      DevAssert(qfi > 0);
+      f1ap_drb_flows_mapped_t *f = &drb->nr.flows[drb->nr.flows_len++];
+      f->qfi = qfi;
+      f->param = get_qos_char_from_qos_flow_param(&qos_session->qos);
+    }
     /* the DRB QoS parameters: we just reuse the ones from the first flow */
     drb->nr.drb_qos = drb->nr.flows[0].param;
 

@@ -340,7 +340,6 @@ static DRB_nGRAN_to_setup_t fill_e1_drb_to_setup(const drb_t *rrc_drb,
     DevAssert(drb_ngran.numQosFlow2Setup < MAX_QOS_FLOWS);
     drb_ngran.qosFlows[drb_ngran.numQosFlow2Setup++] = fill_e1_qos_flow_to_setup(qos_session);
   }
-  DevAssert(drb_ngran.numQosFlow2Setup == 1); /** @todo update with multiple QoS per DRB */
 
   return drb_ngran;
 }
@@ -382,7 +381,6 @@ bool trigger_bearer_setup(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint64_t ueAggMax
       cuup_nssai = pdu->nssai; /* for CU-UP selection below */
     // Fill E1 DRB to setup item
     FOR_EACH_SEQ_ARR(drb_t *, drb, &UE->drbs) {
-      DevAssert(pdu->numDRB2Setup == 1);
       pdu->DRBnGRanList[pdu->numDRB2Setup++] = fill_e1_drb_to_setup(drb, session, rrc->configuration.um_on_default_drb, UE->redcap_cap);
     }
   }
@@ -897,7 +895,6 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
 /** @brief Update existing QoS Flow mapped in the UE context */
 static void nr_rrc_update_qos(seq_arr_t *list, const int nb_qos, const pdusession_level_qos_parameter_t *in_qos)
 {
-  DevAssert(nb_qos == 1);
   DevAssert(nb_qos < MAX_QOS_FLOWS);
   for (uint8_t i = 0; i < nb_qos; ++i) {
     nr_rrc_qos_t *qos = find_qos(list, in_qos[i].qfi);

@@ -73,9 +73,6 @@ nr_rrc_qos_t *add_qos(seq_arr_t *qos, const pdusession_level_qos_parameter_t *in
   DevAssert(added);
   LOG_I(NR_RRC, "Added QoS flow with qfi=%d, total number of QoS flows = %ld\n", in->qfi, seq_arr_size(qos));
 
-  // Only one QoS flow is supported
-  AssertFatal(seq_arr_size(qos) == 1, "only 1 Qos flow supported\n");
-
   return added;
 }
 
@@ -186,7 +183,6 @@ drb_t *nr_rrc_add_drb(seq_arr_t *drb_ptr, int pdusession_id, nr_pdcp_configurati
   seq_arr_push_back(drb_ptr, &in, sizeof(drb_t));
   drb_t *out = get_drb(drb_ptr, drb_id);
   DevAssert(out);
-  AssertFatal(seq_arr_size(drb_ptr) == 1, "only 1 DRB per PDU Session supported\n");
   return out;
 }
 
@@ -460,8 +456,6 @@ void nr_rrc_add_bearers(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, int n, pdusession_t
     }
     pdusession_t *session = &pduSession->param;
 
-    // QoS to DRB mapping
-    DevAssert(seq_arr_size(&session->qos) == 1);
     // Intelligent QoS to DRB mapping based on 3GPP TS 23.501
     FOR_EACH_SEQ_ARR(nr_rrc_qos_t *, qos, &session->qos) {
       // First, try to find an existing suitable DRB
