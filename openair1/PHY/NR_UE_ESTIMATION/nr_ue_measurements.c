@@ -38,13 +38,18 @@
 #include "common/utils/LOG/log.h"
 #include "PHY/sse_intrin.h"
 #include "SCHED_NR_UE/defs.h"
+#include "PHY/NR_REFSIG/sss_nr.h"
+#include "PHY/NR_REFSIG/pss_nr.h"
+#include "PHY/NR_REFSIG/ss_pbch_nr.h"
+#include "PHY/MODULATION/modulation_UE.h"
 
 #define K1 ((long long int) 512)
 #define K2 ((long long int) (1024-K1))
 
-//#define DEBUG_MEAS_RRC
-//#define DEBUG_MEAS_UE
-//#define DEBUG_RANK_EST
+// #define DEBUG_MEAS_RRC
+// #define DEBUG_MEAS_UE
+// #define DEBUG_RANK_EST
+// #define DEBUG_MEAS_NEIGHBORING_CELL
 
 void nr_ue_measurements(PHY_VARS_NR_UE *ue,
                         const UE_nr_rxtx_proc_t *proc,
@@ -244,6 +249,290 @@ void nr_ue_ssb_rsrp_measurements(PHY_VARS_NR_UE *ue,
   nr_fill_dl_indication(&dl_indication, NULL, &rx_ind, proc, ue, NULL);
   nr_fill_rx_indication(&rx_ind, FAPI_NR_MEAS_IND, ue, NULL, NULL, 1, proc, &l1_measurements, NULL);
   ue->if_inst->dl_indication(&dl_indication);
+}
+
+static bool search_neighboring_cell(NR_DL_FRAME_PARMS *frame_parms,
+                                    fapi_nr_neighboring_cell_t *nr_neighboring_cell,
+                                    neighboring_cell_info_t *neighboring_cell_info,
+                                    c16_t **rxdata,
+                                    uint32_t rxdata_size,
+                                    uint32_t rxdataF_sz,
+                                    c16_t rxdataF[][rxdataF_sz])
+{
+  __attribute__((aligned(32))) c16_t pssTime[NUMBER_PSS_SEQUENCE][frame_parms->ofdm_symbol_size];
+  for (int nid2_idx = 0; nid2_idx < NUMBER_PSS_SEQUENCE; nid2_idx++) {
+    generate_pss_nr_time(frame_parms, nid2_idx, frame_parms->ssb_start_subcarrier, pssTime[nid2_idx]);
+  }
+
+  int detected_nid2 = -1;
+  int freq_offset_pss = 0;
+  int pss_peak = 0;
+  int pss_avg = 0;
+  const int sync_pos = pss_synchro_nr((const c16_t **)rxdata,
+                                      frame_parms,
+                                      pssTime,
+                                      0,
+                                      false,
+                                      -1,
+                                      &detected_nid2,
+                                      &freq_offset_pss,
+                                      &pss_peak,
+                                      &pss_avg);
+
+  LOG_D(NR_PHY, "PSS search: sync_pos=%d, nid2=%d, pss_peak=%d, pss_avg=%d\n", sync_pos, detected_nid2, pss_peak, pss_avg);
+
+  if (sync_pos < frame_parms->nb_prefix_samples || detected_nid2 < 0) {
+    return false;
+  }
+
+  int ssb_offset = sync_pos - frame_parms->nb_prefix_samples;
+  if (ssb_offset + NR_N_SYMBOLS_SSB * (frame_parms->ofdm_symbol_size + frame_parms->nb_prefix_samples) >= rxdata_size) {
+    return false;
+  }
+
+  for (int i = 0; i < NR_N_SYMBOLS_SSB; i++) {
+    nr_slot_fep(NULL, frame_parms, 0, i, rxdataF, link_type_dl, ssb_offset, (c16_t **)rxdata);
+  }
+
+  int detected_nid_cell = -1;
+  int32_t sss_metric = 0;
+  uint8_t sss_phase = 0;
+  int freq_offset_sss = 0;
+
+  bool sss_detected = rx_sss_nr(frame_parms,
+                                detected_nid2,
+                                -1,
+                                freq_offset_pss,
+                                frame_parms->ssb_start_subcarrier,
+                                &detected_nid_cell,
+                                &sss_metric,
+                                &sss_phase,
+                                &freq_offset_sss,
+                                rxdataF);
+
+  if (!sss_detected || detected_nid_cell < 0) {
+    return false;
+  }
+
+  if (detected_nid_cell == frame_parms->Nid_cell) {
+    LOG_D(NR_PHY, "Detected serving cell PCI=%d, continuing search\n", frame_parms->Nid_cell);
+    return false;
+  }
+
+  nr_neighboring_cell->Nid_cell = detected_nid_cell;
+  LOG_I(NR_PHY,
+        "Found neighbor cell PCI=%d (nid2=%d, sss_metric=%d, ssb_offset=%d)\n",
+        detected_nid_cell,
+        detected_nid2,
+        sss_metric,
+        ssb_offset);
+
+  neighboring_cell_info->pss_search_start = sync_pos - 16;
+  neighboring_cell_info->pss_search_length = 32;
+
+  return true;
+}
+
+static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
+                               fapi_nr_neighboring_cell_t *nr_neighboring_cell,
+                               neighboring_cell_info_t *neighboring_cell_info,
+                               c16_t **rxdata,
+                               uint32_t rxdataF_sz,
+                               c16_t rxdataF[][rxdataF_sz])
+{
+  int known_pci = nr_neighboring_cell->Nid_cell;
+  int pss_index = GET_NID2(known_pci);
+
+  __attribute__((aligned(32))) c16_t pssTime[frame_parms->ofdm_symbol_size];
+  generate_pss_nr_time(frame_parms, pss_index, frame_parms->ssb_start_subcarrier, pssTime);
+
+  int maxval = 0;
+  for (int i = 0; i < frame_parms->ofdm_symbol_size; i++) {
+    maxval = max(maxval, abs(pssTime[i].r));
+    maxval = max(maxval, abs(pssTime[i].i));
+  }
+  int shift = log2_approx(maxval);
+  int peak_position = -1;
+  int64_t pss_peak = 0;
+  int64_t pss_avg = 0;
+
+  int start = neighboring_cell_info->pss_search_start;
+  int length = neighboring_cell_info->pss_search_length;
+
+  for (int n = start; n < start + length; n += 4) {
+    int64_t pss_corr_ue = 0;
+    for (int ar = 0; ar < frame_parms->nb_antennas_rx; ar++) {
+      const c32_t result = dot_product(pssTime, (c16_t *)&(rxdata[ar][n]), frame_parms->ofdm_symbol_size, shift);
+      const c64_t r64 = {.r = result.r, .i = result.i};
+      pss_corr_ue += squaredMod(r64);
+    }
+    pss_avg += pss_corr_ue;
+    if (pss_corr_ue > pss_peak) {
+      pss_peak = pss_corr_ue;
+      peak_position = n;
+    }
+  }
+
+  if (peak_position == -1) {
+    return false;
+  }
+
+  pss_avg /= (length / 4);
+  int ssb_offset = peak_position - frame_parms->nb_prefix_samples;
+
+  LOG_D(NR_PHY,
+        "PSS validation succeeded: sync_pos=%d, SSB offset=%d, peak=%d dB, avg=%d dB\n",
+        peak_position,
+        ssb_offset,
+        dB_fixed64(pss_peak),
+        dB_fixed64(pss_avg));
+
+  uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
+  nr_slot_fep(NULL, frame_parms, 0, 0, rxdataF, link_type_dl, ssb_offset, (c16_t **)rxdata);
+  nr_slot_fep(NULL, frame_parms, 0, sss_symbol, rxdataF, link_type_dl, ssb_offset, (c16_t **)rxdata);
+
+  int detected_nid_cell = -1;
+  int32_t sss_metric = 0;
+  uint8_t sss_phase = 0;
+  int freq_offset_sss = 0;
+  bool sss_detected = rx_sss_nr(frame_parms,
+                                pss_index,
+                                known_pci,
+                                0,
+                                frame_parms->ssb_start_subcarrier,
+                                &detected_nid_cell,
+                                &sss_metric,
+                                &sss_phase,
+                                &freq_offset_sss,
+                                rxdataF);
+
+  if (!sss_detected) {
+    LOG_D(NR_PHY, "Known PCI validation failed for PCI=%d (metric=%d), resetting search\n", known_pci, sss_metric);
+    neighboring_cell_info->pss_search_start = 0;
+    neighboring_cell_info->pss_search_length = frame_parms->samples_per_frame + (2 * frame_parms->ofdm_symbol_size);
+    return false;
+  }
+
+  LOG_D(NR_PHY, "Known PCI validation completed for PCI=%d, metric=%d\n", known_pci, sss_metric);
+
+  neighboring_cell_info->pss_search_start = peak_position - 16;
+  neighboring_cell_info->pss_search_length = 32;
+
+  return true;
+}
+
+void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_NR_UE *ue)
+{
+  NR_DL_FRAME_PARMS *frame_parms = &ue->frame_parms;
+
+  // Copy rxdata, because this function is running in a separate thread, and rxdata will be changed in another thread, before this
+  // function finishes measuring.
+  uint32_t rxdata_size = (2 * (frame_parms->samples_per_frame) + frame_parms->ofdm_symbol_size);
+  c16_t **rxdata = malloc16_clear(frame_parms->nb_antennas_rx * sizeof(c16_t *));
+  for (int i = 0; i < frame_parms->nb_antennas_rx; i++) {
+    rxdata[i] = malloc16(rxdata_size * sizeof(c16_t));
+    memcpy(rxdata[i], ue->common_vars.rxdata[i], rxdata_size * sizeof(c16_t));
+  }
+
+  const uint32_t rxdataF_sz = ue->frame_parms.samples_per_slot_wCP;
+
+  for (int cell_idx = 0; cell_idx < NUMBER_OF_NEIGHBORING_CELLS_MAX; cell_idx++) {
+    fapi_nr_neighboring_cell_t *nr_neighboring_cell = &ue->nrUE_config.meas_config.nr_neighboring_cell[cell_idx];
+    if (nr_neighboring_cell->active == 0) {
+      continue;
+    }
+
+    __attribute__((aligned(32))) c16_t rxdataF[ue->frame_parms.nb_antennas_rx][rxdataF_sz];
+    memset(rxdataF, 0, sizeof(rxdataF));
+    neighboring_cell_info_t *neighboring_cell_info = &ue->measurements.neighboring_cell_info[cell_idx];
+
+    // performing the correlation on a frame length plus two symbols
+    // to take into account the possibility of PSS between the two frames
+    if (neighboring_cell_info->pss_search_length == 0) {
+      neighboring_cell_info->pss_search_length = frame_parms->samples_per_frame + (2 * frame_parms->ofdm_symbol_size);
+    }
+
+    bool is_blind_search =
+        (nr_neighboring_cell->Nid_cell == (uint16_t)-1) || (nr_neighboring_cell->Nid_cell == frame_parms->Nid_cell);
+    if (nr_neighboring_cell->Nid_cell == frame_parms->Nid_cell) {
+      LOG_D(NR_PHY, "Neighbor cell PCI %d matches serving cell, using blind search\n", nr_neighboring_cell->Nid_cell);
+      neighboring_cell_info->pss_search_start = 0;
+      neighboring_cell_info->pss_search_length = frame_parms->samples_per_frame + (2 * frame_parms->ofdm_symbol_size);
+    }
+    LOG_D(NR_PHY,
+          "Neighbor cell measurement: Nid_cell=%u, is_blind_search=%s, active=%u\n",
+          nr_neighboring_cell->Nid_cell,
+          is_blind_search ? "true" : "false",
+          nr_neighboring_cell->active);
+
+    if (is_blind_search) {
+      if (!search_neighboring_cell(frame_parms,
+                                   nr_neighboring_cell,
+                                   neighboring_cell_info,
+                                   rxdata,
+                                   rxdata_size,
+                                   rxdataF_sz,
+                                   rxdataF)) {
+        continue;
+      }
+    } else {
+      if (!validate_known_pci(frame_parms, nr_neighboring_cell, neighboring_cell_info, rxdata, rxdataF_sz, rxdataF)) {
+        continue;
+      }
+    }
+
+    // RSRP measurements
+    neighboring_cell_info->ssb_rsrp = nr_ue_calculate_ssb_rsrp(frame_parms, proc, rxdataF, 0, frame_parms->ssb_start_subcarrier);
+
+    neighboring_cell_info->ssb_rsrp_dBm = 10 * log10(neighboring_cell_info->ssb_rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
+                                          - ((int)ue->openair0_cfg[0].rx_gain[0] - (int)ue->openair0_cfg[0].rx_gain_offset[0])
+                                          - dB_fixed(ue->frame_parms.ofdm_symbol_size);
+#ifdef DEBUG_MEAS_NEIGHBORING_CELL
+    LOG_I(NR_PHY,
+          "[Nid_cell %i] SSB RSRP = %u (%i dBm)\n",
+          nr_neighboring_cell->Nid_cell,
+          neighboring_cell_info->ssb_rsrp,
+          neighboring_cell_info->ssb_rsrp_dBm);
+#endif
+
+    // Send SS measurements to MAC
+    if (!ue->if_inst || !ue->if_inst->dl_indication)
+      continue;
+
+    fapi_nr_l1_measurements_t l1_measurements = {
+        .gNB_index = proc->gNB_id,
+        .meas_type = NFAPI_NR_SS_MEAS,
+        .Nid_cell = nr_neighboring_cell->Nid_cell,
+        .is_neighboring_cell = true,
+        .rsrp_dBm = neighboring_cell_info->ssb_rsrp_dBm,
+    };
+
+    nr_downlink_indication_t dl_indication = {0};
+    fapi_nr_rx_indication_t rx_ind = {0};
+    nr_fill_dl_indication(&dl_indication, NULL, &rx_ind, proc, ue, NULL);
+    nr_fill_rx_indication(&rx_ind, FAPI_NR_MEAS_IND, ue, NULL, NULL, 1, proc, &l1_measurements, NULL);
+    ue->if_inst->dl_indication(&dl_indication);
+  }
+
+  for (int i = 0; i < frame_parms->nb_antennas_rx; i++) {
+    free16(rxdata[i], rxdata_size * sizeof(c16_t));
+  }
+  free(rxdata);
+}
+
+void *nr_ue_meas_neighboring_cell(void *param)
+{
+  PHY_VARS_NR_UE *ue = (PHY_VARS_NR_UE *)param;
+  PHY_NR_MEASUREMENTS *measurements = &ue->measurements;
+  while (!oai_exit) {
+    notifiedFIFO_elt_t *elt = pollNotifiedFIFO(&measurements->meas_nf);
+    if (!elt)
+      continue;
+    do_neighboring_cell_measurements(NotifiedFifoData(elt), ue);
+    delNotifiedFIFO_elt(elt);
+    measurements->meas_request_pending = false;
+  }
+  return NULL;
 }
 
 // This function computes the received noise power

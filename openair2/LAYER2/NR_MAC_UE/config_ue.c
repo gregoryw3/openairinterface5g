@@ -380,6 +380,53 @@ static void configure_ntn_ta(module_id_t module_id,
         ntn_ta->N_UE_TA_drift_variant);
 }
 
+void config_measConfig(NR_UE_MAC_INST_t *mac, const NR_MeasConfig_t *measConfig)
+{
+  int Nid_cell = -1;
+  bool is_event_a3 = false;
+
+  // Check for Event A3 in report configuration
+  if (measConfig->reportConfigToAddModList) {
+    for (int i = 0; i < measConfig->reportConfigToAddModList->list.count; i++) {
+      NR_ReportConfigToAddMod_t *report_config = measConfig->reportConfigToAddModList->list.array[i];
+      if (report_config->reportConfig.present == NR_ReportConfigToAddMod__reportConfig_PR_reportConfigNR) {
+        NR_ReportConfigNR_t *reportConfigNR = report_config->reportConfig.choice.reportConfigNR;
+        if (reportConfigNR->reportType.present == NR_ReportConfigNR__reportType_PR_eventTriggered) {
+          NR_EventTriggerConfig_t *eventTriggerConfig = reportConfigNR->reportType.choice.eventTriggered;
+          if (eventTriggerConfig->eventId.present == NR_EventTriggerConfig__eventId_PR_eventA3) {
+            is_event_a3 = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Extract neighboring cell PCI if present
+  if (measConfig->measObjectToAddModList) {
+    NR_MeasObjectToAddModList_t *measObjectToAddModList = measConfig->measObjectToAddModList;
+    for (int i = 0; i < measObjectToAddModList->list.count; i++) {
+      NR_MeasObjectToAddMod_t *meas_obj = measObjectToAddModList->list.array[i];
+      if (meas_obj->measObject.present == NR_MeasObjectToAddMod__measObject_PR_measObjectNR) {
+        NR_MeasObjectNR_t *measObjectNR = meas_obj->measObject.choice.measObjectNR;
+        if (measObjectNR->cellsToAddModList) {
+          NR_CellsToAddModList_t *cellsToAddModList = measObjectNR->cellsToAddModList;
+          for (int j = 0; j < cellsToAddModList->list.count; j++) {
+            NR_CellsToAddMod_t *cell = cellsToAddModList->list.array[j];
+            Nid_cell = cell->physCellId;
+          }
+        }
+      }
+    }
+  }
+
+  if (is_event_a3) {
+    fapi_nr_neighboring_cell_t *neighboring_cell = &mac->phy_config.config_req.meas_config.nr_neighboring_cell[0];
+    neighboring_cell->Nid_cell = Nid_cell;
+    neighboring_cell->active = 1;
+  }
+}
+
 static void config_common_ue(NR_UE_MAC_INST_t *mac, NR_ServingCellConfigCommon_t *scc, int cc_idP)
 {
   fapi_nr_config_request_t *cfg = &mac->phy_config.config_req;
@@ -2799,4 +2846,11 @@ void nr_rrc_mac_config_req_cg(module_id_t module_id,
     ue_init_config_request(mac, mac->frame_structure.numb_slots_frame);
   ret = pthread_mutex_unlock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
+}
+
+void nr_rrc_mac_config_req_meas(module_id_t module_id, const NR_MeasConfig_t *measConfig)
+{
+  NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
+  config_measConfig(mac, measConfig);
+  mac->if_module->phy_config_request(&mac->phy_config);
 }

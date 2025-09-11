@@ -973,6 +973,26 @@ static void nr_ue_dlsch_procedures(PHY_VARS_NR_UE *ue,
 
 }
 
+bool check_meas_to_perform(PHY_VARS_NR_UE *ue, int nr_slot_rx)
+{
+  if (nr_slot_rx != 0) {
+    return false;
+  }
+
+  if (ue->measurements.meas_request_pending == true) {
+    return false;
+  }
+
+  for (int cell_idx = 0; cell_idx < NUMBER_OF_NEIGHBORING_CELLS_MAX; cell_idx++) {
+    fapi_nr_neighboring_cell_t *nr_neighboring_cell = &ue->nrUE_config.meas_config.nr_neighboring_cell[cell_idx];
+    if (nr_neighboring_cell->active == 1) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 static bool is_ssb_index_transmitted(const PHY_VARS_NR_UE *ue, const int index)
 {
   if (ue->received_config_request) {
@@ -1188,6 +1208,15 @@ int pbch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_da
       } // for i
     } // for rsc_id
   } // for gNB_id
+
+  PHY_NR_MEASUREMENTS *measurements = &ue->measurements;
+  if (check_meas_to_perform(ue, nr_slot_rx) == true) {
+    notifiedFIFO_elt_t *nf_msg = newNotifiedFIFO_elt(sizeof(UE_nr_rxtx_proc_t), 0, NULL, NULL);
+    UE_nr_rxtx_proc_t *meas_proc = NotifiedFifoData(nf_msg);
+    memcpy(meas_proc, proc, sizeof(UE_nr_rxtx_proc_t));
+    pushNotifiedFIFO(&measurements->meas_nf, nf_msg);
+  }
+
   TracyCZoneEnd(ctx);
   return sampleShift;
 }

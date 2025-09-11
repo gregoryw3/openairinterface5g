@@ -88,6 +88,7 @@ int pss_synchro_nr(const c16_t **rxdata,
                    int *pssAvg);
 void generate_pss_nr_time(const NR_DL_FRAME_PARMS *fp, const int N_ID_2, int ssbFirstSCS, c16_t pssTime[fp->ofdm_symbol_size]);
 int16_t *get_primary_synchro_nr2(const int nid2);
+c16_t *get_primary_synchro_time_nr(const int nid2);
 
 #endif /* PSS_NR_H */
 

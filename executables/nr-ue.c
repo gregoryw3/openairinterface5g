@@ -25,6 +25,7 @@
 #include "executables/nr-uesoftmodem.h"
 #include "PHY/phy_extern_nr_ue.h"
 #include "PHY/INIT/nr_phy_init.h"
+#include "PHY/NR_UE_ESTIMATION/nr_estimation.h"
 #include "NR_MAC_UE/mac_proto.h"
 #include "RRC/NR_UE/rrc_proto.h"
 #include "RRC/NR_UE/L2_interface_ue.h"
@@ -1121,4 +1122,11 @@ void init_NR_UE_threads(PHY_VARS_NR_UE *UE) {
     sprintf(thread_name, "L1_UE_stats_%d", UE->Mod_id);
     threadCreate(&UE->stat_thread, nrL1_UE_stats_thread, UE, thread_name, -1, OAI_PRIORITY_RT_LOW);
   }
+
+  // Create persistent measurement thread
+  PHY_NR_MEASUREMENTS *measurements = &UE->measurements;
+  initNotifiedFIFO(&measurements->meas_nf);
+  measurements->meas_request_pending = false;
+  sprintf(thread_name, "UE_meas_%d", UE->Mod_id);
+  threadCreate(&measurements->meas_thread, nr_ue_meas_neighboring_cell, (void *)UE, thread_name, -1, OAI_PRIORITY_RT_LOW);
 }
