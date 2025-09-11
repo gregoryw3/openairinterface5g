@@ -102,7 +102,7 @@ void oai_xran_fh_rx_callback(void *pCallbackTag, xran_status_t status)
           AssertFatal(pRbMap != NULL, "(%d:%d:%d)pRbMap == NULL. Aborting.\n", cc_id, tti % XRAN_N_FE_BUF_LEN, ant_id);
 
           for (uint32_t sym_id = 0; sym_id < XRAN_NUM_OF_SYMBOL_PER_SLOT; sym_id++) {
-            LOG_D(HW, "pRbMap->nPrbElm %d\n", pRbMap->nPrbElm);
+            LOG_D(HW, "cb pRbMap->nPrbElm %d\n", pRbMap->nPrbElm);
             for (uint32_t idxElm = 0; idxElm < pRbMap->nPrbElm; idxElm++ ) {
               struct xran_prb_elm *pRbElm = &pRbMap->prbMap[idxElm];
               pRbElm->nSecDesc[sym_id] = 0; // number of section descriptors per symbol; M-plane info <supported-section-types>
@@ -359,67 +359,70 @@ int xran_fh_rx_read_slot(ru_info_t *ru, int *frame, int *slot)
         uint8_t *pPrbMapData = bufs->dstcp[ant_id % nb_rx_per_ru][tti % XRAN_N_FE_BUF_LEN].pBuffers->pData;
         struct xran_prb_map *pPrbMap = (struct xran_prb_map *)pPrbMapData;
 
-        struct xran_prb_elm *pRbElm = &pPrbMap->prbMap[0];
-#ifdef E_RELEASE
-        struct xran_section_desc *p_sec_desc = pRbElm->p_sec_desc[sym_idx][0];
-#elif defined F_RELEASE
-        struct xran_section_desc *p_sec_desc = &pRbElm->sec_desc[sym_idx][0];
-#endif
-        uint32_t one_rb_size =
-            (((pRbElm->iqWidth == 0) || (pRbElm->iqWidth == 16)) ? (N_SC_PER_PRB * 2 * 2) : (3 * pRbElm->iqWidth + 1));
-        if (fh_init->mtu < pRbElm->nRBSize * one_rb_size)
-          pData = bufs->dst[ant_id % nb_rx_per_ru][tti % XRAN_N_FE_BUF_LEN]
-                      .pBuffers[sym_idx % XRAN_NUM_OF_SYMBOL_PER_SLOT]
-                      .pData;
-        else
-          pData = p_sec_desc->pData;
-        ptr = pData;
-        pos = (int32_t *)(start_ptr + (4 * sym_idx * fftsize));
-        if (ptr == NULL || pos == NULL)
-          continue;
-
         struct xran_prb_map *pRbMap = pPrbMap;
+        for (int idxElm = 0; idxElm < pRbMap->nPrbElm; idxElm++) {
+          struct xran_prb_elm *pRbElm = &pRbMap->prbMap[idxElm];
+#ifdef E_RELEASE
+          struct xran_section_desc *p_sec_desc = pRbElm->p_sec_desc[sym_idx][0];
+          uint32_t one_rb_size =
+              (((pRbElm->iqWidth == 0) || (pRbElm->iqWidth == 16)) ? (N_SC_PER_PRB * 2 * 2) : (3 * pRbElm->iqWidth + 1));
+          if (fh_init->mtu < pRbElm->nRBSize * one_rb_size)
+            pData = bufs->dst[ant_id % nb_rx_per_ru][tti % XRAN_N_FE_BUF_LEN]
+                        .pBuffers[sym_idx % XRAN_NUM_OF_SYMBOL_PER_SLOT]
+                        .pData;
+          else
+            pData = p_sec_desc->pData;
+#elif defined F_RELEASE
+          struct xran_section_desc *p_sec_desc = &pRbElm->sec_desc[sym_idx][0];
+          pData = p_sec_desc->pData;
+#endif 
+          ptr = pData;
+          pos = (int32_t *)(start_ptr + (4 * sym_idx * fftsize));
+          if (ptr == NULL || pos == NULL)
+            continue;
 
-        uint32_t idxElm = 0;
-        uint8_t *src = (uint8_t *)ptr;
+          uint8_t *src = (uint8_t *)ptr;
 
-        LOG_D(HW, "pRbMap->nPrbElm %d\n", pRbMap->nPrbElm);
-        for (idxElm = 0; idxElm < pRbMap->nPrbElm; idxElm++) {
-          LOG_D(HW,
-                "prbMap[%d] : PRBstart %d:%d nPRBs %d:%d nSectId %d sym_idx %d\n",
-                idxElm,
-                pRbMap->prbMap[idxElm].nRBStart, pRbMap->prbMap[idxElm].UP_nRBStart,
-                pRbMap->prbMap[idxElm].nRBSize, pRbMap->prbMap[idxElm].UP_nRBSize,
-                pRbMap->prbMap[idxElm].nSectId, sym_idx
-              );
-          pRbElm = &pRbMap->prbMap[idxElm];
-          if (sym_idx != pRbElm->nSectId) {
+          LOG_D(HW, "rx pRbMap->nPrbElm %d\n", pRbMap->nPrbElm);
+          // For Liteon FR2 with RunSlotPrbMapBySymbolEnable xran_prb_map will have xran_prb_elm prbMap[14], each idxElm matches to sym_idx.
+          //u_int8_t section_id_tmp = pPrbMap->nPrbElm < 20 ? sym_idx - 10: sym_idx; // Temporary hack for LiteON FR2 : receive UP section ID = 13, MTU 1500
+          u_int8_t section_id_tmp = pPrbMap->nPrbElm < 10 ? sym_idx - 10: sym_idx; // Temporary hack for LiteON FR2 : receive UP section ID = 13, MTU 9000
+          if (section_id_tmp != pRbElm->nSectId) {
               LOG_D(HW,
-                "prbMap[%d] : PRBstart %d nPRBs %d nSectId %d != sym_idx %d\n",
+                "rx prbMap[%d] : PRBstart %d nPRBs %d nSectId %d != sym_idx %d:%d\n",
                 idxElm,
                 pRbMap->prbMap[idxElm].nRBStart,
                 pRbMap->prbMap[idxElm].nRBSize,
-                pRbMap->prbMap[idxElm].nSectId, sym_idx
+                pRbMap->prbMap[idxElm].nSectId, sym_idx, section_id_tmp
               );
             continue;
           }
+          LOG_D(HW,
+                "rx prbMap[%d] : PRBstart %d:%d nPRBs %d:%d nSectId %d sym_idx %d:%d\n",
+                idxElm,
+                pRbMap->prbMap[idxElm].nRBStart, pRbMap->prbMap[idxElm].UP_nRBStart,
+                pRbMap->prbMap[idxElm].nRBSize, pRbMap->prbMap[idxElm].UP_nRBSize,
+                pRbMap->prbMap[idxElm].nSectId, sym_idx, section_id_tmp
+              );
+
           int pos_len = 0;
           int neg_len = 0;
-
-          if (pRbElm->UP_nRBStart < (nPRBs >> 1)) // there are PRBs left of DC
-            neg_len = min((nPRBs * 6) - (pRbElm->UP_nRBStart * 12), pRbElm->UP_nRBSize * N_SC_PER_PRB);
-          pos_len = (pRbElm->UP_nRBSize * N_SC_PER_PRB) - neg_len;
+          int num_prbu = p_sec_desc->num_prbu;
+          int start_prbu = p_sec_desc->start_prbu;
+          if (start_prbu < (nPRBs >> 1)) // there are PRBs left of DC
+            neg_len = min((nPRBs * 6) - (start_prbu * 12), num_prbu * N_SC_PER_PRB);
+          pos_len = (num_prbu * N_SC_PER_PRB) - neg_len;
 
           src = pData;
           // Calculation of the pointer for the section in the buffer.
           // positive half
-          uint8_t *dst1 = (uint8_t *)(pos + (neg_len == 0 ? ((pRbElm->UP_nRBStart * N_SC_PER_PRB) - (nPRBs * 6)) : 0));
+          uint8_t *dst1 = (uint8_t *)(pos + (neg_len == 0 ? ((start_prbu * N_SC_PER_PRB) - (nPRBs * 6)) : 0));
           // negative half
-          uint8_t *dst2 = (uint8_t *)(pos + (pRbElm->UP_nRBStart * N_SC_PER_PRB) + fftsize - (nPRBs * 6));
-          int32_t local_dst[pRbElm->UP_nRBSize * N_SC_PER_PRB] __attribute__((aligned(64)));
+          uint8_t *dst2 = (uint8_t *)(pos + (start_prbu * N_SC_PER_PRB) + fftsize - (nPRBs * 6));
+          int32_t local_dst[num_prbu * N_SC_PER_PRB] __attribute__((aligned(64)));
           if (pRbElm->compMethod == XRAN_COMPMETHOD_NONE) {
             // NOTE: gcc 11 knows how to generate AVX2 for this!
-            for (idx = 0; idx < pRbElm->UP_nRBSize * N_SC_PER_PRB * 2; idx++)
+            for (idx = 0; idx < num_prbu * N_SC_PER_PRB * 2; idx++)
               ((int16_t *)local_dst)[idx] = ((int16_t)ntohs(((uint16_t *)src)[idx])) >> 2;
             memcpy((void *)dst2, (void *)local_dst, neg_len * 4);
             memcpy((void *)dst1, (void *)&local_dst[neg_len], pos_len * 4);
@@ -428,10 +431,10 @@ int xran_fh_rx_read_slot(ru_info_t *ru, int *frame, int *slot)
             struct xranlib_decompress_request bfp_decom_req = {};
             struct xranlib_decompress_response bfp_decom_rsp = {};
 
-            int16_t payload_len = (3 * pRbElm->iqWidth + 1) * pRbElm->UP_nRBSize;
+            int16_t payload_len = (3 * pRbElm->iqWidth + 1) * num_prbu;
 
             bfp_decom_req.data_in = (int8_t *)src;
-            bfp_decom_req.numRBs = pRbElm->UP_nRBSize;
+            bfp_decom_req.numRBs = num_prbu;
             bfp_decom_req.len = payload_len;
             bfp_decom_req.compMethod = pRbElm->compMethod;
             bfp_decom_req.iqWidth = pRbElm->iqWidth;
@@ -441,7 +444,7 @@ int xran_fh_rx_read_slot(ru_info_t *ru, int *frame, int *slot)
 
             xranlib_decompress_avx512(&bfp_decom_req, &bfp_decom_rsp);
 #elif defined(__arm__) || defined(__aarch64__)
-            armral_bfp_decompression(pRbElm->iqWidth, pRbElm->UP_nRBSize, (int8_t *)src, (int16_t *)local_dst);
+            armral_bfp_decompression(pRbElm->iqWidth, num_prbu, (int8_t *)src, (int16_t *)local_dst);
 #else
             AssertFatal(1 == 0, "BFP compression not supported on this architecture");
 #endif
@@ -532,34 +535,28 @@ int xran_fh_tx_send_slot(ru_info_t *ru, int frame, int slot, uint64_t timestamp)
         struct xran_prb_map *pRbMap = pPrbMap;
         uint32_t idxElm = 0;
 
-        LOG_D(HW, "pRbMap->nPrbElm %d\n", pRbMap->nPrbElm);
+        LOG_D(HW, "tx0 pRbMap->nPrbElm %d\n", pRbMap->nPrbElm);
         for (idxElm = 0; idxElm < pRbMap->nPrbElm; idxElm++) {
-          LOG_D(HW,
-                "prbMap[%d] : PRBstart %d:%d nPRBs %d:%d nSectId %d sym_idx %d\n",
-                idxElm,
-                pRbMap->prbMap[idxElm].nRBStart, pRbMap->prbMap[idxElm].UP_nRBStart,
-                pRbMap->prbMap[idxElm].nRBSize, pRbMap->prbMap[idxElm].UP_nRBSize,
-                pRbMap->prbMap[idxElm].nSectId, sym_idx
-              );
           pRbElm = &pRbMap->prbMap[idxElm];
           // For Liteon FR2 with RunSlotPrbMapBySymbolEnable xran_prb_map will have xran_prb_elm prbMap[14], each idxElm matches to sym_idx.
-          u_int8_t section_id_tmp = pPrbMap->nPrbElm < 20 ? sym_idx - 10: sym_idx;
+          //u_int8_t section_id_tmp = pPrbMap->nPrbElm < 20 ? sym_idx - 10: sym_idx; //MTU 1500
+          u_int8_t section_id_tmp = pPrbMap->nPrbElm < 10 ? sym_idx - 10: sym_idx; //MTU 9000
           if (section_id_tmp != pRbElm->nSectId) {
               LOG_D(HW,
-                "prbMap[%d] cb : PRBstart %d:%d nPRBs %d:%d nSectId %d != sym_idx %d\n",
-                idxElm,
-                pRbMap->prbMap[idxElm].nRBStart, pRbMap->prbMap[idxElm].UP_nRBStart,
-                pRbMap->prbMap[idxElm].nRBSize, pRbMap->prbMap[idxElm].UP_nRBSize,
-                pRbMap->prbMap[idxElm].nSectId, sym_idx
-                );
+                    "tx0 prbMap[%d] : PRBstart %d:%d nPRBs %d:%d nSectId %d != sym_idx %d:%d\n",
+                    idxElm,
+                    pRbMap->prbMap[idxElm].nRBStart, pRbMap->prbMap[idxElm].UP_nRBStart,
+                    pRbMap->prbMap[idxElm].nRBSize, pRbMap->prbMap[idxElm].UP_nRBSize,
+                    pRbMap->prbMap[idxElm].nSectId, sym_idx, section_id_tmp
+                    );
             continue;
           }
           LOG_D(HW,
-                "prbMap[%d] : PRBstart %d:%d nPRBs %d:%d nSectId %d sym_idx %d\n",
+                "tx0 prbMap[%d] : PRBstart %d:%d nPRBs %d:%d nSectId %d sym_idx %d:%d\n",
                 idxElm,
                 pRbMap->prbMap[idxElm].nRBStart, pRbMap->prbMap[idxElm].UP_nRBStart,
                 pRbMap->prbMap[idxElm].nRBSize, pRbMap->prbMap[idxElm].UP_nRBSize,
-                pRbMap->prbMap[idxElm].nSectId, sym_idx
+                pRbMap->prbMap[idxElm].nSectId, sym_idx, section_id_tmp
                 );
 
           // ant_id / no of antenna per beam gives the beam_nb
@@ -606,7 +603,7 @@ int xran_fh_tx_send_slot(ru_info_t *ru, int frame, int slot, uint64_t timestamp)
           uint8_t *dst = (uint8_t *)u8dptr;
 
           struct xran_prb_elm *p_prbMapElm = &pRbMap->prbMap[idxElm];
-
+          LOG_D(HW, "tx1 pRbMap->nPrbElm %d\n", pRbMap->nPrbElm);
           for (idxElm = 0; idxElm < pRbMap->nPrbElm; idxElm++) {
             // For Liteon FR2 with RunSlotPrbMapBySymbolEnable xran_prb_map will have xran_prb_elm prbMap[14], each idxElm matches to sym_idx.
             struct xran_section_desc *p_sec_desc = NULL;

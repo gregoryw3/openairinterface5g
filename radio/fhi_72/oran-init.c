@@ -101,7 +101,7 @@ static struct xran_prb_map get_xran_prb_map(const struct xran_fh_config *f, cons
   e->numSymb = num_sym;
   e->nRBStart = 0;
   e->nRBSize = (dir == XRAN_DIR_DL) ? f->nDLRBs : f->nULRBs;
-  e->nBeamIndex = 0; //1 for debugging
+  e->nBeamIndex = 0;
   e->compMethod = f->ru_conf.compMeth;
   e->iqWidth = f->ru_conf.iqWidth;
   return prbmap;
