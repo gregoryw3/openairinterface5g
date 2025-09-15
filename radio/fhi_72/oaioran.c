@@ -560,9 +560,8 @@ int xran_fh_tx_send_slot(ru_info_t *ru, int frame, int slot, uint64_t timestamp)
                 );
 
           // ant_id / no of antenna per beam gives the beam_nb
-          pRbElm->nBeamIndex = ru->beam_id[ant_id / (ru->nb_rx / ru->num_beams_period)][slot * XRAN_NUM_OF_SYMBOL_PER_SLOT];
+          pRbElm->nBeamIndex = ru->beam_id[ant_id / (ru->nb_rx / ru->num_beams_period)][slot * XRAN_NUM_OF_SYMBOL_PER_SLOT + sym_idx];
           // In phy-f-1.0/fhi_lib/lib/api/xran_pkt_cp.h, beamId:15 is of 15bit. -1 set extension bit ef:1 to 1 mistakenly.
-          pRbElm->nBeamIndex = 1; //mjoang hardcode beamindex for debugging
           if (pRbElm->nBeamIndex == -1)
             pRbElm->nBeamIndex = 0;
         }
@@ -611,9 +610,8 @@ int xran_fh_tx_send_slot(ru_info_t *ru, int frame, int slot, uint64_t timestamp)
             if (sym_idx != p_prbMapElm->nSectId)
               continue;
             // ant_id / no of antenna per beam gives the beam_nb
-            p_prbMapElm->nBeamIndex = ru->beam_id[ant_id / (ru->nb_tx / ru->num_beams_period)][slot * XRAN_NUM_OF_SYMBOL_PER_SLOT];
+            p_prbMapElm->nBeamIndex = ru->beam_id[ant_id / (ru->nb_tx / ru->num_beams_period)][slot * XRAN_NUM_OF_SYMBOL_PER_SLOT+ sym_idx];
             // In phy-f-1.0/fhi_lib/lib/api/xran_pkt_cp.h, beamId:15 is of 15bit. -1 set extension bit ef:1 to 1 mistakenly.
-            p_prbMapElm->nBeamIndex = 1; //mjoang hardcode beamindex for debugging
             if (p_prbMapElm->nBeamIndex == -1)
               p_prbMapElm->nBeamIndex = 0;
 
