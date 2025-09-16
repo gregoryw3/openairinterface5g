@@ -66,6 +66,7 @@
 #include "nfapi_nr_interface_scf.h"
 #include "notified_fifo.h"
 #include "openair2/NR_PHY_INTERFACE/nr_sched_response.h"
+#include "openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h"
 #include "thread-pool.h"
 #include "time_meas.h"
 #include "utils.h"
