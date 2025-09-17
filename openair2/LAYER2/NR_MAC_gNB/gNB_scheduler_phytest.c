@@ -51,6 +51,7 @@ static bool is_xlsch_in_slot(uint64_t bitmap, slot_t slot)
 
 uint32_t target_dl_mcs = 9;
 uint32_t target_dl_Nl = 1;
+uint32_t target_dl_pmi = 0;
 uint32_t target_dl_bw = 50;
 uint64_t dlsch_slot_bitmap = (1<<1);
 
@@ -180,6 +181,7 @@ void nr_preprocessor_phytest(module_id_t module_id, frame_t frame, slot_t slot)
 
   sched_pdsch->mcs = target_dl_mcs;
   sched_pdsch->nrOfLayers = target_dl_Nl;
+  sched_pdsch->pm_index = target_dl_pmi;
   sched_pdsch->Qm = nr_get_Qm_dl(sched_pdsch->mcs, dl_bwp->mcsTableIdx);
   sched_pdsch->R = nr_get_code_rate_dl(sched_pdsch->mcs, dl_bwp->mcsTableIdx);
   sched_ctrl->dl_bler_stats.mcs = target_dl_mcs; /* for logging output */
