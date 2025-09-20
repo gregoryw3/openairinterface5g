@@ -338,9 +338,7 @@ static bool get_blocks(oc_state_t *s) {
   }
   
   for (int i = 0; i <s->nb_blocks_per_read ; i++) {
-    if (s->rx_timestamp - (int64_t)p[i].h.timestamp > 1)
-      // Should be != but small bug inside the FPGA that is sending the first two samples after header
-      // with the same value !!!
+    if (s->rx_timestamp != (int64_t)p[i].h.timestamp)
       printf("expected ts: %lu got %lu, diff %ld, seq num %d, atomicPacket %d, timerOverflow %d\n",
 	     s->rx_timestamp,
 	     p[i].h.timestamp,
