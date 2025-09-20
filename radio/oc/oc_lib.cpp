@@ -21,8 +21,8 @@
 #include "system.h"
 #include <sys/resource.h>
 
-#define DEVICE_WRITE_DEFAULT "/dev/xdma0_bypass_h2c_0"
-#define DEVICE_READ_DEFAULT "/dev/xdma0_bypass_c2h_0"
+#define DEVICE_WRITE_DEFAULT "/dev/xdma0_h2c_0"
+#define DEVICE_READ_DEFAULT "/dev/xdma0_c2h_0"
 #define OC_BUFFER 8192 * 16 // in bytes
 #define SAMPLE_BUF (OC_BUFFER / sizeof(c16_t)) // in samples
 #define NB_BLOCKS_PER_READ 16
@@ -39,13 +39,14 @@ typedef struct {
   uint64_t control;
   uint16_t packetSeqNum;
   uint16_t packetSz;
-  uint8_t RXen: 1;
-  uint8_t TXen: 1;
+  uint8_t RXen     : 1;
+  uint8_t TXen     : 1;
   uint8_t PLLlocked: 1;
-  uint8_t ADCsync: 1;
-  uint8_t DACsync: 1;
-  uint8_t TXlate: 1;
-  uint8_t filler: 2;
+  uint8_t ADCsync  : 1;
+  uint8_t DACsync  : 1;
+  uint8_t TXlate   : 1;
+  uint8_t TXseqerr : 1;
+  uint8_t filler   : 1;
   uint8_t InbandReadAddr;
   uint16_t InbandReadValue;
 
@@ -311,17 +312,8 @@ static void initial_block_align (oc_state_t *s) {
 
 static bool get_blocks(oc_state_t *s) {
   static struct timespec last_second={}, origin={};
-  static struct timespec now;
-  clock_gettime(CLOCK_REALTIME, &now);
-  if ( last_second.tv_sec==0) {
-    last_second=now;
-    origin=now;
-  }
-  static uint64_t tot_samples= sizeof(s->current_rx_packet->b) * s->nb_blocks_per_read / sizeof(*s->current_rx_packet->b);
-  if (now.tv_sec != last_second.tv_sec) {
-    printf("avg rate:%f\n",  (float)tot_samples/(now.tv_sec - origin.tv_sec ));
-    last_second.tv_sec++;
-  }
+  static struct timespec now={};
+  static uint64_t tot_samples= 0;
     
   int readSz= sizeof(*s->current_rx_packet)* s->nb_blocks_per_read;
   packet_t* p= s->current_rx_packet;
@@ -333,8 +325,22 @@ static bool get_blocks(oc_state_t *s) {
     s->rx_count = -1;
     return false;
   }
+
+  clock_gettime(CLOCK_REALTIME, &now);
+  if ( last_second.tv_sec==0) {
+    last_second=now;
+    origin=now;
+  }
+  tot_samples+= NB_BLOCKS_PER_READ * READ_BLOCK_NB_SAMPLES;
+  if (now.tv_sec != last_second.tv_sec) {
+    printf("avg rate:%f\n",  (float)tot_samples/(now.tv_sec*1000000 - origin.tv_sec*1000000 +  now.tv_nsec/1000.0 - origin.tv_nsec/1000.0 ));
+    last_second.tv_sec++;
+  }
+  
   for (int i = 0; i <s->nb_blocks_per_read ; i++) {
-    if (s->rx_timestamp - (int64_t)p[i].h.timestamp > 25)
+    if (s->rx_timestamp - (int64_t)p[i].h.timestamp > 1)
+      // Should be != but small bug inside the FPGA that is sending the first two samples after header
+      // with the same value !!!
       printf("expected ts: %lu got %lu, diff %ld, seq num %d, atomicPacket %d, timerOverflow %d\n",
 	     s->rx_timestamp,
 	     p[i].h.timestamp,
@@ -343,15 +349,18 @@ static bool get_blocks(oc_state_t *s) {
 	     (~p[i].f.atomicPacket &0x01),
 	     p[i].f.timerOverflow);
     s->rx_timestamp=p[i].h.timestamp + READ_BLOCK_NB_SAMPLES;
-    /*
-    if (((int64_t)p[i].h.ppsOffset + 25) - (int64_t)s->lastPpsOffset < 0)
+    if (llabs((int64_t)s->lastPpsOffset - (int64_t)p[i].h.ppsOffset) > 12)
+      // pps_in is based on a real pulse from the GPS. It may have some jitter and drift during time.
+      // Thus it is normal to have some diff between theoretical (expected) and real (measured) values.
+      // >12 -> means that we flag errors higher than +/- 0.1ppm.
+      // When the board's FPGA starts, the vcxo is not yet discplined to the GPS, thus we may observe
+      // some errors until the frequency error algorithm converges
       printf("expected pps offset %u got %u, diff %d, seq num %d\n",
 	     s->lastPpsOffset,
 	     p[i].h.ppsOffset,
 	     p[i].h.ppsOffset- s->lastPpsOffset,
 	     s->seqNum);
-    */
-    s->lastPpsOffset = (p[i].h.ppsOffset + sizeof(p[i].b) + 8)% (122880000 + 122880000 / 2056 * 8) ;
+    s->lastPpsOffset = (p[i].h.ppsOffset + READ_BLOCK_NB_SAMPLES )% 122880000 ;
     if (!p[i].h.ppsAlive)
       printf("pps not alive\n");
     if (p[i].f.control1 != magic_footer1 || p[i].f.control2 != magic_footer2)
@@ -377,7 +386,6 @@ static bool get_blocks(oc_state_t *s) {
     s->seqNum++;
   }
   s->remain_samples= sizeof(s->current_rx_packet->b) * s->nb_blocks_per_read / sizeof(*s->current_rx_packet->b);
-  tot_samples+= s->remain_samples;
   //printf("got %d samples\n",  s->remain_samples);
   return true;
 }
