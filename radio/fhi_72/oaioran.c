@@ -348,11 +348,17 @@ int xran_fh_rx_read_slot(ru_info_t *ru, int *frame, int *slot)
       if (!is_tdd_ul_guard_slot(frame_conf, *slot))
         continue;
       // This loop would better be more inner to avoid confusion and maybe also errors.
+      bool sym_start_found = false;
+      int32_t sym_start = 0;
       for (int32_t sym_idx = 0; sym_idx < XRAN_NUM_OF_SYMBOL_PER_SLOT; sym_idx++) {
         /* the callback is for mixed and UL slots. In mixed, we have to
          * skip DL and guard symbols. */
         if (!is_tdd_ul_symbol(frame_conf, *slot, sym_idx))
           continue;
+        if (!sym_start_found) {
+          sym_start = sym_idx;
+          sym_start_found = true;
+        }
 
         uint8_t *pData;
         oran_buf_list_t *bufs = get_xran_buffers(ant_id / nb_rx_per_ru);
@@ -385,8 +391,7 @@ int xran_fh_rx_read_slot(ru_info_t *ru, int *frame, int *slot)
 
           LOG_D(HW, "rx pRbMap->nPrbElm %d\n", pRbMap->nPrbElm);
           // For Liteon FR2 with RunSlotPrbMapBySymbolEnable xran_prb_map will have xran_prb_elm prbMap[14], each idxElm matches to sym_idx.
-          //u_int8_t section_id_tmp = pPrbMap->nPrbElm < 20 ? sym_idx - 10: sym_idx; // Temporary hack for LiteON FR2 : receive UP section ID = 13, MTU 1500
-          u_int8_t section_id_tmp = pPrbMap->nPrbElm < 10 ? sym_idx - 10: sym_idx; // Temporary hack for LiteON FR2 : receive UP section ID = 13, MTU 9000
+          u_int8_t section_id_tmp = pPrbMap->nPrbElm < XRAN_NUM_OF_SYMBOL_PER_SLOT ? sym_idx - sym_start: sym_idx;
           if (section_id_tmp != pRbElm->nSectId) {
               LOG_D(HW,
                 "rx prbMap[%d] : PRBstart %d nPRBs %d nSectId %d != sym_idx %d:%d\n",
