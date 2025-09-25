@@ -15,6 +15,7 @@ services:
     stdin_open: true
     tty: true
     volumes:
+      - /home/fmolander/aerial_sdk:/opt/nvidia/cuBB/
       - /lib/modules:/lib/modules
       - /dev/hugepages:/dev/hugepages
       - /usr/src:/usr/src
@@ -23,7 +24,7 @@ services:
       - ../../../cmake_targets/share:/opt/cuBB/share
     userns_mode: host
     ipc: "shareable"
-    image: cubb-build:25-2.1
+    image: gitlab-master.nvidia.com:5005/gputelecom/container/aerial-cuda-accelerated-ran:25-3-rc3 
     environment:
       - cuBB_SDK=/opt/nvidia/cuBB
     command: bash -c "sudo rm -rf /tmp/phy.log && sudo chmod +x /opt/nvidia/cuBB/aerial_l1_entrypoint.sh && /opt/nvidia/cuBB/aerial_l1_entrypoint.sh"
@@ -34,7 +35,7 @@ services:
       retries: 5
   oai-gnb-aerial:
     cpuset: "13-14"
-    image: ${REGISTRY-oaisoftwarealliance/}${GNB_IMG:-oai-gnb-aerial}:${TAG:-develop}
+    image: oai-gnb-aerial:w45
     depends_on:
       nv-cubb:
         condition: service_healthy
@@ -59,7 +60,7 @@ services:
     stdin_open: true
     tty: true
     volumes:
-      - ../../conf_files/gnb-vnf.sa.band78.273prb.aerial.conf:/opt/oai-gnb/etc/gnb.conf
+      - ../../../targets/PROJECTS/GENERIC-NR-5GC/CONF/gnb-vnf.sa.band78.273prb.aerial.conf:/opt/oai-gnb/etc/gnb.conf
     container_name: oai-gnb-aerial
     healthcheck:
       test: /bin/bash -c "ps aux | grep -v grep | grep -c softmodem"
