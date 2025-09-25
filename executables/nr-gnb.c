@@ -115,7 +115,9 @@ static void tx_func(processingData_L1tx_t *info)
 
   int tx_slot_type = nr_slot_select(cfg, frame_tx, slot_tx);
   if (tx_slot_type == NR_DOWNLINK_SLOT || tx_slot_type == NR_MIXED_SLOT || get_softmodem_params()->continuous_tx || IS_SOFTMODEM_RFSIM) {
-    start_meas(&info->gNB->phy_proc_tx);
+    if (tx_slot_type == NR_DOWNLINK_SLOT) {
+      start_meas(&info->gNB->phy_proc_tx);
+    }
     phy_procedures_gNB_TX(info, frame_tx, slot_tx, 1);
 
     PHY_VARS_gNB *gNB = info->gNB;
@@ -126,7 +128,9 @@ static void tx_func(processingData_L1tx_t *info)
     syncMsgRU.timestamp_tx = info->timestamp_tx;
     LOG_D(PHY, "gNB: %d.%d : calling RU TX function\n", syncMsgRU.frame_tx, syncMsgRU.slot_tx);
     ru_tx_func((void *)&syncMsgRU);
-    stop_meas(&info->gNB->phy_proc_tx);
+    if (tx_slot_type == NR_DOWNLINK_SLOT) {
+      stop_meas(&info->gNB->phy_proc_tx);
+    }
   }
 
   if (NFAPI_MODE == NFAPI_MONOLITHIC) {
@@ -207,9 +211,13 @@ static void rx_func(processingData_L1_t *info)
     phy_procedures_gNB_uespec_RX(gNB, frame_rx, slot_rx, &UL_INFO);
 
     // Call the scheduler
-    start_meas(&gNB->ul_indication_stats);
+    if (rx_slot_type == NR_UPLINK_SLOT) {
+      start_meas(&gNB->ul_indication_stats);
+    }
     gNB->if_inst->NR_UL_indication(&UL_INFO);
-    stop_meas(&gNB->ul_indication_stats);
+    if (rx_slot_type == NR_UPLINK_SLOT) {
+      stop_meas(&gNB->ul_indication_stats);
+    }
 
     notifiedFIFO_elt_t *res = newNotifiedFIFO_elt(sizeof(processingData_L1_t), 0, &gNB->L1_rx_out, NULL);
     processingData_L1_t *syncMsg = NotifiedFifoData(res);
