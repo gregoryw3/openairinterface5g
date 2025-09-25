@@ -149,7 +149,7 @@ int main(int argc, char **argv) {
   lock_memory_to_ram();
 
   int h=open("/dev/cpu_dma_latency", 0666);
-  int lat=20; // micro second
+  int lat=2; // micro second
   assert(sizeof(lat)==write(h,&lat,sizeof(lat)));
 
   int sampling_rate = 30.72e6;
