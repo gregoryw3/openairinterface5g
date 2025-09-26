@@ -751,6 +751,8 @@ static void fix_ntn_epoch_hfn(PHY_VARS_NR_UE *UE, int hfn, int frame)
 static inline void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_PARMS *fp, int abs_subframe_tx)
 {
   const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
+  if (ntn_config_params->is_targetcell)
+    return;
 
   const int abs_subframe_epoch = ntn_config_params->epoch_subframe
                                + ntn_config_params->epoch_sfn * 10
@@ -845,8 +847,14 @@ static inline void apply_ntn_config(PHY_VARS_NR_UE *UE,
                                     int *ntn_koffset,
                                     bool force)
 {
-  if (UE->nrUE_config.ntn_config.update || force) {
+  // calculate new Doppler only if we switch cells
+  if (hfn_rx < 0 && !UE->nrUE_config.ntn_config.is_targetcell)
+    return;
+
+  // skip unforced update if it is for the target cell
+  if ((UE->nrUE_config.ntn_config.update && !UE->nrUE_config.ntn_config.is_targetcell) || force) {
     UE->nrUE_config.ntn_config.update = false;
+    UE->nrUE_config.ntn_config.is_targetcell = false;
 
     const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
 
@@ -1004,8 +1012,7 @@ void *UE_thread(void *arg)
 
     if (!UE->is_synchronized) {
       // Apply Doppler based on NTN-Config for target cell
-      if (UE->target_Nid_cell != fp->Nid_cell)
-        apply_ntn_config(UE, fp, -1, 0, 0, NULL, NULL, NULL, true);
+      apply_ntn_config(UE, fp, -1, 0, 0, NULL, NULL, NULL, true);
       // Apply NTN DL Doppler as initial FO, if available
       if (UE->dl_Doppler_shift)
         UE->initial_fo = UE->dl_Doppler_shift;
