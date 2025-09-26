@@ -176,8 +176,7 @@ void init_nr_ue_vars(PHY_VARS_NR_UE *ue, uint8_t UE_id)
   ue->dci_thres   = 0;
   ue->target_Nid_cell = -1;
 
-  ue->ntn_config_message = CALLOC(1, sizeof(*ue->ntn_config_message));
-  ue->ntn_config_message->update = false;
+  ue->nrUE_config.ntn_config.update = false;
 
   // initialize all signal buffers
   init_nr_ue_signal(ue, nb_connected_gNB);
@@ -725,11 +724,11 @@ static inline int get_readBlockSize(uint16_t slot, NR_DL_FRAME_PARMS *fp) {
 
 static void fix_ntn_epoch_hfn(PHY_VARS_NR_UE *UE, int hfn, int frame)
 {
-  const int epoch_frame = UE->ntn_config_message->ntn_config_params.epoch_sfn;
+  const int epoch_frame = UE->nrUE_config.ntn_config.epoch_sfn;
   const int diff1 = (frame - epoch_frame + 1024) % 1024;
   const int diff2 = (epoch_frame - frame + 1024) % 1024;
 
-  int *epoch_hfn = &UE->ntn_config_message->ntn_config_params.epoch_hfn;
+  int *epoch_hfn = &UE->nrUE_config.ntn_config.epoch_hfn;
   if (diff1 < diff2) { // epoch_frame in the past
     LOG_I(PHY, "epoch is %d frames in the past\n", diff1);
     if (epoch_frame <= frame)
@@ -751,7 +750,7 @@ static void fix_ntn_epoch_hfn(PHY_VARS_NR_UE *UE, int hfn, int frame)
 // calculate TA and Doppler based on the NTN-Config, if abs_subframe_tx < 0 then apply only Doppler
 static inline void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_PARMS *fp, int abs_subframe_tx)
 {
-  const fapi_nr_dl_ntn_config_command_pdu *ntn_config_params = &UE->ntn_config_message->ntn_config_params;
+  const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
 
   const int abs_subframe_epoch = ntn_config_params->epoch_subframe
                                + ntn_config_params->epoch_sfn * 10
@@ -846,10 +845,10 @@ static inline void apply_ntn_config(PHY_VARS_NR_UE *UE,
                                     int *ntn_koffset,
                                     bool force)
 {
-  if (UE->ntn_config_message->update || force) {
-    UE->ntn_config_message->update = false;
+  if (UE->nrUE_config.ntn_config.update || force) {
+    UE->nrUE_config.ntn_config.update = false;
 
-    const fapi_nr_dl_ntn_config_command_pdu *ntn_config_params = &UE->ntn_config_message->ntn_config_params;
+    const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
 
     const int mu = fp->numerology_index;
     const int koffset = ntn_config_params->cell_specific_k_offset;
