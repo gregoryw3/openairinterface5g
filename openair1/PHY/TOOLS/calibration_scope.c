@@ -256,9 +256,7 @@ static void genericPowerPerAntena(OAIgraph_t  *graph, const int nb_ant, const sc
 static void gNBWaterFall(OAIgraph_t *graph, threads_t *context)
 {
   //use 1st antenna
-  genericWaterFall(graph, (scopeSample_t *)context->samplesRx[0],
-                   0, 0,
-                   "X axis:one frame in time");
+  genericWaterFall(graph, (scopeSample_t *)context->samplesRx[0], DFT, 10, "X axis:one frame in time");
 }
 
 static void gNBfreqWaterFall(OAIgraph_t *graph, threads_t *context)
@@ -278,13 +276,12 @@ static void spectrum(OAIgraph_t *graph, threads_t *context)
   dft(get_dft(len), (int16_t *)context->samplesRx[0], (int16_t *)freqDomain, 1);
   pthread_mutex_unlock(&context->rxMutex);
   float *valuesr, *valuesi, *time;
-  len /= 2;
   oai_xygraph_getbuff(graph, &time, &valuesr, len, 0);
   const int ant = 0;
   for (int i = 0; i < len; i++) {
-    valuesr[i] = SquaredNorm(freqDomain[i]);
+    valuesr[i] = SquaredNorm(freqDomain[(i + len / 2) % len]);
   }
-  oai_xygraph(graph, time, valuesr, len, 0, 1);
+  oai_xygraph(graph, time, valuesr, len, 0, 0);
 }
 
 __attribute__((unused))
@@ -371,7 +368,7 @@ static OAI_phy_scope_t *createScopeCalibration(threads_t *context)
   curY += h;
   fl_end_form( );
   fdui->phy_scope->fdui = fdui;
-  fl_show_form (fdui->phy_scope, FL_PLACE_HOTSPOT, FL_FULLBORDER, "LTE UL SCOPE gNB");
+  fl_show_form(fdui->phy_scope, FL_PLACE_HOTSPOT, FL_FULLBORDER, "calibration SCOPE");
   return fdui;
 }
 
@@ -400,7 +397,7 @@ static void *scopeThread(void *arg) {
 
   while (!oai_exit) {
     calibrationScope(form);
-    usleep(990 * 1000);
+    usleep(50 * 1000);
   }
 
   return NULL;
@@ -409,8 +406,8 @@ static void *scopeThread(void *arg) {
 void CalibrationInitScope(threads_t *p)
 {
   pthread_t forms_thread;
-  calibData_t *tmp = (calibData_t *)malloc_or_fail(sizeof(*tmp));
-  tmp->samplesRx=samplesRx;
-  tmp->rfdevice=rfdevice;
-  threadCreate(&forms_thread, scopeThread, (void*) tmp, "scope", -1, OAI_PRIORITY_RT_LOW);
+  // calibData_t *tmp = malloc_or_fail(sizeof(*tmp));
+  // tmp->samplesRx=samplesRx;
+  // tmp->rfdevice=rfdevice;
+  threadCreate(&forms_thread, scopeThread, (void *)p, "scope", -1, OAI_PRIORITY_RT_LOW);
 }
