@@ -51,6 +51,7 @@ void *gxran_handle;
 static struct xran_fh_init g_fh_init = {0};
 static struct xran_fh_config g_fh_config[XRAN_PORTS_NUM] = {0};
 static uint32_t g_prach_conf_duration[XRAN_PORTS_NUM] = {0};
+static uint32_t g_prach_conf_start_symbol[XRAN_PORTS_NUM] = {0};
 
 static uint32_t get_nSW_ToFpga_FTH_TxBufferLen(int mu, int sections)
 {
@@ -475,6 +476,11 @@ int *oai_oran_initialize(struct xran_fh_init *xran_fh_init, struct xran_fh_confi
                                               fc->nNumerology > 2 ? FR2 : FR1,
                                               fc->nFrameDuplexType == XRAN_FDD ? duplex_mode_FDD : duplex_mode_TDD)
             .N_dur;
+     g_prach_conf_start_symbol[o_xu_id] =
+        get_nr_prach_occasion_info_from_index(idx,
+                                              fc->nNumerology > 2 ? FR2 : FR1,
+                                              fc->nFrameDuplexType == XRAN_FDD ? duplex_mode_FDD : duplex_mode_TDD)
+            .start_symbol;
   }
 
   // store config after xran initialization -- xran makes modifications to
@@ -509,4 +515,11 @@ uint32_t get_prach_conf_duration(uint32_t port_id)
   struct xran_fh_init *fh_init = get_xran_fh_init();
   DevAssert(port_id < fh_init->xran_ports);
   return g_prach_conf_duration[port_id];
+}
+
+uint32_t get_prach_conf_start_symbol(uint32_t port_id)
+{
+  struct xran_fh_init *fh_init = get_xran_fh_init();
+  DevAssert(port_id < fh_init->xran_ports);
+  return g_prach_conf_start_symbol[port_id];
 }

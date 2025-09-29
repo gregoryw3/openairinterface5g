@@ -567,7 +567,7 @@ void fix_scc(NR_ServingCellConfigCommon_t *scc, uint64_t ssbmap)
   frequency_range_t freq_range = get_freq_range_from_arfcn(dlcc->frequencyInfoDL->absoluteFrequencyPointA);
   frame_type_t frame_type = get_frame_type((int)*dlcc->frequencyInfoDL->frequencyBandList.list.array[0], *scc->ssbSubcarrierSpacing);
   nr_prach_info_t prach_info =  get_nr_prach_occasion_info_from_index(config_index, freq_range, frame_type);
-  AssertFatal(prach_info.start_symbol + prach_info.N_t_slot * prach_info.N_dur < 14,
+  AssertFatal(prach_info.start_symbol + prach_info.N_t_slot * prach_info.N_dur <= 14,
               "PRACH with configuration index %ld goes to the last symbol of the slot, for optimal performance pick another index. "
               "See Tables 6.3.3.2-2 to 6.3.3.2-4 in 38.211\n",
               config_index);
