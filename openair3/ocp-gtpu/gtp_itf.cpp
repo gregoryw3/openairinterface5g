@@ -11,6 +11,7 @@ extern "C" {
 #include <netdb.h>
 
 #include "common/platform_types.h"
+#include "common/platform_constants.h"
 #include "common/utils/system.h"
 #include <openair3/UTILS/conversions.h>
 #include "common/utils/LOG/log.h"
@@ -890,7 +891,7 @@ int gtpv1u_create_x2u_tunnel(const instance_t instanceP,
   AssertFatal(false, "to be developped\n");
 }
 
-int newGtpuDeleteOneTunnel(instance_t instance, ue_id_t ue_id, int rb_id)
+int newGtpuDeleteOneTunnel(instance_t instance, ue_id_t ue_id, int rb_id, const char *tunnel_type)
 {
   pthread_mutex_lock(&globGtp.gtp_lock);
   getInstRetInt(compatInst(instance));
@@ -902,7 +903,7 @@ int newGtpuDeleteOneTunnel(instance_t instance, ue_id_t ue_id, int rb_id)
   }
   map<ue_id_t, gtpv1u_bearer_t>::iterator rb_it = ue_it->second.bearers.find(rb_id);
   if (rb_it == ue_it->second.bearers.end()) {
-    LOG_E(GTPU, "%s() UE %ld has no bearer %d, available\n", __func__, ue_id, rb_id);
+    LOG_E(GTPU, "%s() UE %ld has no tunnel for %s %d\n", __func__, ue_id, tunnel_type, rb_id);
     pthread_mutex_unlock(&globGtp.gtp_lock);
     return !GTPNOK;
   }
@@ -910,9 +911,9 @@ int newGtpuDeleteOneTunnel(instance_t instance, ue_id_t ue_id, int rb_id)
   globGtp.te2ue_mapping.erase(teid);
   ue_it->second.bearers.erase(rb_id);
   pthread_mutex_unlock(&globGtp.gtp_lock);
-  LOG_I(GTPU, "Deleted tunnel TEID %d (RB %d) for ue id %ld, remaining bearers:\n", teid, rb_id, ue_id);
+  LOG_I(GTPU, "Deleted tunnel TEID %d (%s %d) for ue id %ld, remaining tunnels:\n", teid, tunnel_type, rb_id, ue_id);
   for (auto b : ue_it->second.bearers)
-    LOG_I(GTPU, "bearer %ld\n", b.first);
+    LOG_I(GTPU, "%s %ld\n", tunnel_type, b.first);
   return !GTPNOK;
 }
 

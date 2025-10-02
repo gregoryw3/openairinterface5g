@@ -123,7 +123,7 @@ typedef struct gtpv1u_gnb_delete_tunnel_req_s gtpv1u_gnb_delete_tunnel_req_t;
                                               in_addr_t newOutgoingAddr,
                                               teid_t newOutgoingTeid);
 
-  int newGtpuDeleteOneTunnel(instance_t instance, ue_id_t ue_id, int rb_id);
+  int newGtpuDeleteOneTunnel(instance_t instance, ue_id_t ue_id, int rb_id, const char *tunnel_type);
   int newGtpuDeleteAllTunnels(instance_t instance, ue_id_t ue_id);
   int newGtpuDeleteTunnels(instance_t instance, ue_id_t ue_id, int nbTunnels, int *pdusession_id);
 

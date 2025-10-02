@@ -246,14 +246,34 @@ static void release_gtpu_tunnel(uint32_t ue_id, int pdusession_id)
 {
   instance_t f1inst = get_f1_gtp_instance();
   instance_t n3inst = get_n3_gtp_instance();
-  instance_t inst = f1inst >= 0 ? f1inst : n3inst;
-  LOG_I(E1AP,
-        "UE %u: Releasing tunnel for PDU session %d on %s\n",
-        ue_id,
-        pdusession_id,
-        (f1inst >= 0) ? "F1-U (f1inst)" : "N3 (n3inst)");
 
-  newGtpuDeleteOneTunnel(inst, ue_id, pdusession_id); // TODO: DRB ID in case of F1?
+  // Handle N3 tunnel (1 tunnel per PDU session)
+  if (n3inst >= 0) {
+    LOG_I(E1AP, "UE %u: Deleting N3 tunnel for PDU session %d\n", ue_id, pdusession_id);
+    int result = newGtpuDeleteOneTunnel(n3inst, ue_id, pdusession_id, "PDU Session");
+    if (result == GTPNOK) {
+      LOG_E(E1AP, "UE %u: Failed to delete N3 tunnel for PDU session %d\n", ue_id, pdusession_id);
+    }
+  }
+
+  // Handle F1 tunnels (1 tunnel per DRB, fetch PDCP entities and get DRB IDs)
+  if (f1inst >= 0) {
+    int f1_drb_ids[MAX_DRBS_PER_UE];
+    int f1_num_drbs = nr_pdcp_get_drb_ids_for_pdusession(ue_id, pdusession_id, f1_drb_ids);
+    if (f1_num_drbs > 0) {
+      LOG_I(E1AP, "UE %u: Deleting %d F1 tunnels for PDU session %d\n", ue_id, f1_num_drbs, pdusession_id);
+      // Delete each F1 tunnel using the DRB IDs
+      for (int i = 0; i < f1_num_drbs; i++) {
+        int drb_id = f1_drb_ids[i];
+        int result = newGtpuDeleteOneTunnel(f1inst, ue_id, drb_id, "DRB");
+        if (result == GTPNOK) {
+          LOG_E(E1AP, "UE %u: Failed to delete F1 tunnel for DRB %d\n", ue_id, drb_id);
+        }
+      }
+    } else {
+      LOG_W(E1AP, "UE %u: No DRBs found for PDU session %d\n", ue_id, pdusession_id);
+    }
+  }
 
   // PDCP and SDAP cleanup
   nr_pdcp_release_drbs(ue_id, pdusession_id);
