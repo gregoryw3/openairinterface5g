@@ -256,6 +256,28 @@ static bool is_tdd_ul_symbol(const struct xran_frame_config *frame_conf, int slo
   return frame_conf->sSlotConfig[slot_in_period].nSymbolType[sym_idx] == 1 /* UL */;
 }
 
+/** @brief Check if symbol in slot is DL.
+ *
+ * @param frame_conf xran frame configuration
+ * @param slot the current (absolute) slot (number)
+ * @param sym_idx the current symbol index */
+static bool is_tdd_dl_symbol(const struct xran_frame_config *frame_conf, int slot, int sym_idx)
+{
+  /* in FDD, every symbol is also UL */
+  if (frame_conf->nFrameDuplexType == XRAN_FDD)
+    return true;
+  int tdd_period = frame_conf->nTddPeriod;
+  int slot_in_period = slot % tdd_period;
+  /* check if symbol is UL */
+  return frame_conf->sSlotConfig[slot_in_period].nSymbolType[sym_idx] == 0 /* DL */;
+}
+
+/** @brief Check if current slot is guard/mixed */
+static bool is_tdd_guard_slot(const struct xran_frame_config *frame_conf, int slot)
+{
+  return (is_tdd_dl_symbol(frame_conf, slot, 0) && is_tdd_ul_symbol(frame_conf, slot,  XRAN_NUM_OF_SYMBOL_PER_SLOT - 1));
+}
+
 /** @brief Check if current slot is DL or guard/mixed without UL (i.e., current
  * slot is not UL). */
 static bool is_tdd_dl_guard_slot(const struct xran_frame_config *frame_conf, int slot)
@@ -991,6 +1013,32 @@ int xran_fh_tx_send_slot_BySymbol(ru_info_t *ru, int frame, int slot, uint64_t t
       if (!is_tdd_dl_guard_slot(frame_conf, slot)) {
         continue;
       }
+
+      // Set nPrbElm if beam_id = -1 for all downlink symbols
+      bool beam_used = false;
+      uint8_t *pPrbMapData = bufs->srccp[ant_id % nb_tx_per_ru][tti % XRAN_N_FE_BUF_LEN].pBuffers->pData;
+      struct xran_prb_map *pPrbMap = (struct xran_prb_map *)pPrbMapData;
+      struct xran_prb_map *pRbMap = pPrbMap;
+      int32_t dl_sym_end = 0;
+      for (int32_t sym_idx = 0; sym_idx < XRAN_NUM_OF_SYMBOL_PER_SLOT; sym_idx++) {
+        if (is_tdd_dl_symbol(frame_conf, slot, sym_idx)) {
+          if (ru->beam_id[ant_id / (ru->nb_tx / ru->num_beams_period)][slot * XRAN_NUM_OF_SYMBOL_PER_SLOT+ sym_idx] != -1)
+            beam_used |= true;
+        }
+        else {
+            dl_sym_end = sym_idx;
+            break;
+        }
+      }
+      if (is_tdd_guard_slot(frame_conf, slot))
+        pRbMap->nPrbElm = dl_sym_end;
+      else
+        pRbMap->nPrbElm = XRAN_NUM_OF_SYMBOL_PER_SLOT;
+      if (!beam_used) {
+        pRbMap->nPrbElm = 0;
+        continue;
+      }
+
       // This loop would better be more inner to avoid confusion and maybe also errors.
       for (int32_t sym_idx = 0; sym_idx < XRAN_NUM_OF_SYMBOL_PER_SLOT; sym_idx++) {
         /* the callback is for mixed and UL slots. In mixed, we have to
