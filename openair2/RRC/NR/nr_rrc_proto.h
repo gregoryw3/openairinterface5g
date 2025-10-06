@@ -130,4 +130,10 @@ void e1_notify_pdcp_status(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const ngap_drb_s
 
 void rrc_deliver_ue_ctxt_modif_req(void *deliver_pdu_data, ue_id_t ue_id, int srb_id, char *buf, int size, int sdu_id);
 
+/** @brief Common helper function for F1 DRB setup configuration */
+f1ap_drb_to_setup_t fill_f1_drb_to_setup(const gNB_RRC_INST *rrc,
+                                         const drb_t *rrc_drb,
+                                         const rrc_pdu_session_param_t *pdu,
+                                         const UP_TL_information_t *tunnel_info);
+
 #endif

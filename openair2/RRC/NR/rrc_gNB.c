@@ -2648,6 +2648,62 @@ f1ap_qos_flow_param_t get_qos_char_from_qos_flow_param(const pdusession_level_qo
   return qos_char;
 }
 
+/** @brief Common helper function to configure a single DRB setup
+ * @param rrc RRC instance
+ * @param rrc_drb RRC DRB configuration
+ * @param pdu PDU session associated with the DRB
+ * @param tunnel_info UP transport layer information
+ * @return configured f1ap_drb_to_setup_t structure */
+f1ap_drb_to_setup_t fill_f1_drb_to_setup(const gNB_RRC_INST *rrc,
+                                         const drb_t *rrc_drb,
+                                         const rrc_pdu_session_param_t *pdu,
+                                         const UP_TL_information_t *tunnel_info)
+{
+  f1ap_drb_to_setup_t drb = {0};
+  const nr_pdcp_configuration_t *pdcp = &rrc_drb->pdcp_config;
+
+  drb.id = rrc_drb->drb_id;
+  drb.qos_choice = F1AP_QOS_CHOICE_NR;
+  drb.nr.nssai = pdu->param.nssai;
+
+  // QoS handling - count flows first
+  FOR_EACH_SEQ_ARR(nr_rrc_qos_t *, qos_session, &pdu->param.qos) {
+    if (qos_session->drb_id == drb.id) {
+      drb.nr.flows_len++;
+    }
+  }
+  AssertFatal(drb.nr.flows_len > 0, "no QoS flows found for DRB ID %d\n", drb.id);
+  drb.nr.flows = calloc_or_fail(drb.nr.flows_len, sizeof(*drb.nr.flows));
+
+  int flow_idx = 0;
+  FOR_EACH_SEQ_ARR(nr_rrc_qos_t *, qos_session, &pdu->param.qos) {
+    if (qos_session->drb_id != drb.id)
+      continue;
+    int qfi = qos_session->qos.qfi;
+    DevAssert(qfi > 0);
+    f1ap_drb_flows_mapped_t *f = &drb.nr.flows[flow_idx++];
+    f->qfi = qfi;
+    f->param = get_qos_char_from_qos_flow_param(&qos_session->qos);
+  }
+  /* the DRB QoS parameters: we just reuse the ones from the first flow */
+  drb.nr.drb_qos = drb.nr.flows[0].param;
+
+  // Tunnel configuration
+  memcpy(&drb.up_ul_tnl[0].tl_address, &tunnel_info->tlAddress, sizeof(in_addr_t));
+  drb.up_ul_tnl[0].teid = tunnel_info->teId;
+  drb.up_ul_tnl_len = 1;
+
+  // RLC and PDCP configuration
+  drb.rlc_mode = rrc->configuration.um_on_default_drb ? F1AP_RLC_MODE_UM_BIDIR : F1AP_RLC_MODE_AM;
+  DevAssert(pdcp->drb.sn_size == 18 || pdcp->drb.sn_size == 12);
+  drb.dl_pdcp_sn_len = malloc_or_fail(sizeof(*drb.dl_pdcp_sn_len));
+  *drb.dl_pdcp_sn_len = pdcp->drb.sn_size == 18 ? F1AP_PDCP_SN_18B : F1AP_PDCP_SN_12B;
+  drb.ul_pdcp_sn_len = malloc_or_fail(sizeof(*drb.ul_pdcp_sn_len));
+  *drb.ul_pdcp_sn_len = pdcp->drb.sn_size == 18 ? F1AP_PDCP_SN_18B : F1AP_PDCP_SN_12B;
+
+  return drb;
+}
+
 /* \brief fills a list of DRBs to be setup from a number of PDU sessions in E1
  * bearer setup response */
 static int fill_drb_to_be_setup_from_e1_resp(const gNB_RRC_INST *rrc,
@@ -2663,46 +2719,12 @@ static int fill_drb_to_be_setup_from_e1_resp(const gNB_RRC_INST *rrc,
     for (int i = 0; i < pduSession[p].numDRBSetup; i++) {
       const DRB_nGRAN_setup_t *drb_config = &pduSession[p].DRBnGRanList[i];
       drb_t *rrc_drb = get_drb(&UE->drbs, pduSession[p].DRBnGRanList[i].id);
-      nr_pdcp_configuration_t pdcp = rrc_drb->pdcp_config;
       DevAssert(rrc_drb);
 
       DevAssert(nb_drb < MAX_DRBS_PER_UE);
       f1ap_drb_to_setup_t *drb = &drbs[nb_drb];
-      drb->id = rrc_drb->drb_id;
 
-      drb->qos_choice = F1AP_QOS_CHOICE_NR;
-
-      /* pass QoS info to MAC */
-      int nb_qos_flows = drb_config->numQosFlowSetup;
-      AssertFatal(nb_qos_flows > 0, "must map at least one flow to a DRB\n");
-      drb->nr.flows_len = nb_qos_flows;
-      drb->nr.flows = calloc_or_fail(nb_qos_flows, sizeof(*drb->nr.flows));
-      for (int j = 0; j < nb_qos_flows; j++) {
-        int qfi = drb_config->qosFlows[j].qfi;
-        /* find the QoS characteristics stored at RRC based on QFI returned
-         * from E1. We expect this to correspond to a QFI we passed to E1
-         * previously, so we expect it to exist. */
-        nr_rrc_qos_t *qos_param = find_qos(&pdu->param.qos, qfi);
-        DevAssert(qos_param);
-        f1ap_drb_flows_mapped_t *flow = &drb->nr.flows[j];
-        flow->qfi = qfi;
-        flow->param = get_qos_char_from_qos_flow_param(&qos_param->qos);
-      }
-      /* the DRB QoS parameters: we just reuse the ones from the first flow */
-      drb->nr.drb_qos = drb->nr.flows[0].param;
-
-      /* pass NSSAI info to MAC */
-      drb->nr.nssai = pdu->param.nssai;
-
-      drb->up_ul_tnl[0].tl_address = drb_config->UpParamList[0].tl_info.tlAddress;
-      drb->up_ul_tnl[0].teid = drb_config->UpParamList[0].tl_info.teId;
-      drb->up_ul_tnl_len = 1;
-      drb->rlc_mode = rrc->configuration.um_on_default_drb ? F1AP_RLC_MODE_UM_BIDIR : F1AP_RLC_MODE_AM;
-      DevAssert(pdcp.drb.sn_size == 18 || pdcp.drb.sn_size == 12);
-      drb->dl_pdcp_sn_len = malloc_or_fail(sizeof(*drb->dl_pdcp_sn_len));
-      *drb->dl_pdcp_sn_len = pdcp.drb.sn_size == 18 ? F1AP_PDCP_SN_18B : F1AP_PDCP_SN_12B;
-      drb->ul_pdcp_sn_len = malloc_or_fail(sizeof(*drb->ul_pdcp_sn_len));
-      *drb->ul_pdcp_sn_len = pdcp.drb.sn_size == 18 ? F1AP_PDCP_SN_18B : F1AP_PDCP_SN_12B;
+      *drb = fill_f1_drb_to_setup(rrc, rrc_drb, pdu, &drb_config->UpParamList[0].tl_info);
 
       nb_drb++;
     }

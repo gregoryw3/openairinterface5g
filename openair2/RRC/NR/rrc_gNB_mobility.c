@@ -71,44 +71,17 @@ static int fill_drb_to_be_setup(const gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, f1ap_
 
   FOR_EACH_SEQ_ARR(drb_t *, rrc_drb, &ue->drbs) {
     DevAssert(nb_drb < MAX_DRBS_PER_UE);
-    f1ap_drb_to_setup_t *drb = &drbs[nb_drb];
-    nr_pdcp_configuration_t *pdcp = &rrc_drb->pdcp_config;
-    nb_drb++;
     /* fetch an existing PDU session for this DRB */
     rrc_pdu_session_param_t *pdu = find_pduSession_from_drbId(ue, rrc_drb->drb_id);
     AssertFatal(pdu != NULL, "no PDU session for DRB ID %d\n", rrc_drb->drb_id);
 
-    drb->id = rrc_drb->drb_id;
+    /* Create UP_TL_information_t from RRC DRB tunnel config */
+    in_addr_t addr;
+    memcpy(&addr, rrc_drb->cuup_tunnel_config.addr.buffer, rrc_drb->cuup_tunnel_config.addr.length);
+    UP_TL_information_t tunnel_info = {.tlAddress = addr,
+                                       .teId = rrc_drb->cuup_tunnel_config.teid};
 
-    drb->qos_choice = F1AP_QOS_CHOICE_NR;
-    drb->nr.nssai = pdu->param.nssai;
-
-    // QoS handling
-    rrc_pdu_session_param_t *session = find_pduSession_from_drbId(ue, drb->id);
-    DevAssert(session);
-    drb->nr.flows = calloc_or_fail(1, sizeof(*drb->nr.flows));
-    FOR_EACH_SEQ_ARR(nr_rrc_qos_t *, qos_session, &session->param.qos) {
-      if (qos_session->drb_id != drb->id)
-        continue;
-      int qfi = qos_session->qos.qfi;
-      DevAssert(qfi > 0);
-      f1ap_drb_flows_mapped_t *f = &drb->nr.flows[drb->nr.flows_len++];
-      f->qfi = qfi;
-      f->param = get_qos_char_from_qos_flow_param(&qos_session->qos);
-    }
-    /* the DRB QoS parameters: we just reuse the ones from the first flow */
-    drb->nr.drb_qos = drb->nr.flows[0].param;
-
-    memcpy(&drb->up_ul_tnl[0].tl_address, &rrc_drb->cuup_tunnel_config.addr.buffer, sizeof(uint8_t) * 4);
-    drb->up_ul_tnl[0].teid = rrc_drb->cuup_tunnel_config.teid;
-    drb->up_ul_tnl_len = 1;
-
-    drb->rlc_mode = rrc->configuration.um_on_default_drb ? F1AP_RLC_MODE_UM_BIDIR : F1AP_RLC_MODE_AM;
-    DevAssert(pdcp->drb.sn_size == 18 || pdcp->drb.sn_size == 12);
-    drb->dl_pdcp_sn_len = malloc_or_fail(sizeof(*drb->dl_pdcp_sn_len));
-    *drb->dl_pdcp_sn_len = pdcp->drb.sn_size == 18 ? F1AP_PDCP_SN_18B : F1AP_PDCP_SN_12B;
-    drb->ul_pdcp_sn_len = malloc_or_fail(sizeof(*drb->ul_pdcp_sn_len));
-    *drb->ul_pdcp_sn_len = pdcp->drb.sn_size == 18 ? F1AP_PDCP_SN_18B : F1AP_PDCP_SN_12B;
+    drbs[nb_drb++] = fill_f1_drb_to_setup(rrc, rrc_drb, pdu, &tunnel_info);
   }
   return nb_drb;
 }
