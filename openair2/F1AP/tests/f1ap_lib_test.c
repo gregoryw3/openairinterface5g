@@ -772,12 +772,21 @@ static void test_f1ap_ue_context_setup_request()
   drb1->nr.drb_qos.nondyn.fiveQI = 3;
   drb1->nr.drb_qos.arp = arp;
   drb1->nr.nssai = (nssai_t) {.sst = 1, .sd = 123};
-  drb1->nr.flows_len = 1;
-  f1ap_drb_flows_mapped_t *flow = drb1->nr.flows = calloc_or_fail(drb1->nr.flows_len, sizeof(*flow));
-  flow->qfi = 2;
-  flow->param.qos_type = NON_DYNAMIC;
-  flow->param.nondyn.fiveQI = 3;
-  flow->param.arp = arp;
+  // Test case: Support multiple QoS flows
+  drb1->nr.flows_len = 2; // Test with 2 QoS flows
+  drb1->nr.flows = calloc_or_fail(drb1->nr.flows_len, sizeof(*drb1->nr.flows));
+
+  // Configure first QoS flow
+  drb1->nr.flows[0].qfi = 1;
+  drb1->nr.flows[0].param.qos_type = NON_DYNAMIC;
+  drb1->nr.flows[0].param.nondyn.fiveQI = 3;
+  drb1->nr.flows[0].param.arp = arp;
+
+  // Configure second QoS flow
+  drb1->nr.flows[1].qfi = 2;
+  drb1->nr.flows[1].param.qos_type = NON_DYNAMIC;
+  drb1->nr.flows[1].param.nondyn.fiveQI = 3;
+  drb1->nr.flows[1].param.arp = arp;
   drb1->up_ul_tnl_len = 1;
   inet_pton(AF_INET, "192.168.40.23", &drb1->up_ul_tnl[0].tl_address);
   drb1->up_ul_tnl[0].teid = 0x11223344;
@@ -1018,12 +1027,21 @@ static void test_f1ap_ue_context_modification_request()
   drb1->nr.drb_qos.nondyn.fiveQI = 8;
   drb1->nr.drb_qos.arp = arp;
   drb1->nr.nssai = (nssai_t) {.sst = 2, .sd = 0xffffff};
-  drb1->nr.flows_len = 1;
-  f1ap_drb_flows_mapped_t *flow = drb1->nr.flows = calloc_or_fail(drb1->nr.flows_len, sizeof(*flow));
-  flow->qfi = 2;
-  flow->param.qos_type = NON_DYNAMIC;
-  flow->param.nondyn.fiveQI = 9;
-  flow->param.arp = arp;
+  // Test case: Support multiple QoS flows
+  drb1->nr.flows_len = 2; // Test with 2 QoS flows
+  drb1->nr.flows = calloc_or_fail(drb1->nr.flows_len, sizeof(*drb1->nr.flows));
+
+  // Configure first QoS flow
+  drb1->nr.flows[0].qfi = 1;
+  drb1->nr.flows[0].param.qos_type = NON_DYNAMIC;
+  drb1->nr.flows[0].param.nondyn.fiveQI = 8;
+  drb1->nr.flows[0].param.arp = arp;
+
+  // Configure second QoS flow
+  drb1->nr.flows[1].qfi = 2;
+  drb1->nr.flows[1].param.qos_type = NON_DYNAMIC;
+  drb1->nr.flows[1].param.nondyn.fiveQI = 9;
+  drb1->nr.flows[1].param.arp = arp;
   drb1->up_ul_tnl_len = 1;
   inet_pton(AF_INET, "8.8.8.8", &drb1->up_ul_tnl[0].tl_address);
   drb1->up_ul_tnl[0].teid = 0x9876541;

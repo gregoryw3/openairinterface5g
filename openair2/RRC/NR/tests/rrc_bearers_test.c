@@ -142,6 +142,7 @@ static void test_rrc_qos(void)
   add_pduSession(&pduSessions, &in);
   LOG_A(NR_RRC, "Created PDU Session %d for QoS test\n", session_id);
 
+  // Test single QoS flow
   const int qfi = 4;
   const pdusession_level_qos_parameter_t param = { .fiveQI = 9, .fiveQI_type = NON_DYNAMIC, .qfi = qfi };
   LOG_A(NR_RRC, "Adding QoS flow with QFI %d\n", qfi);
@@ -153,7 +154,43 @@ static void test_rrc_qos(void)
   AssertFatal(found && found == added, "find_qos failed");
   LOG_A(NR_RRC, "QoS flow find test passed\n");
 
+  // Test multiple QoS flows
+  LOG_A(NR_RRC, "Testing multiple QoS flows\n");
+  const int qfi2 = 5, qfi3 = 6;
+  const pdusession_level_qos_parameter_t param2 = {.fiveQI = 8, .fiveQI_type = NON_DYNAMIC, .qfi = qfi2};
+  const pdusession_level_qos_parameter_t param3 = {.fiveQI = 7, .fiveQI_type = NON_DYNAMIC, .qfi = qfi3};
+
+  LOG_A(NR_RRC, "Adding second QoS flow with QFI %d\n", qfi2);
+  nr_rrc_qos_t *added2 = add_qos(&in.qos, &param2);
+  AssertFatal(added2, "add_qos failed for QFI %d", qfi2);
+
+  LOG_A(NR_RRC, "Adding third QoS flow with QFI %d\n", qfi3);
+  nr_rrc_qos_t *added3 = add_qos(&in.qos, &param3);
+  AssertFatal(added3, "add_qos failed for QFI %d", qfi3);
+
+  // Verify all QoS flows were added
+  AssertFatal(seq_arr_size(&in.qos) == 3, "Expected 3 QoS flows, got %ld", seq_arr_size(&in.qos));
+
+  // Test finding each QoS flow
+  nr_rrc_qos_t *found2 = find_qos(&in.qos, qfi2);
+  nr_rrc_qos_t *found3 = find_qos(&in.qos, qfi3);
+
+  AssertFatal(found2 && found2 == added2, "find_qos failed for QFI %d", qfi2);
+  AssertFatal(found3 && found3 == added3, "find_qos failed for QFI %d", qfi3);
+  LOG_A(NR_RRC, "Multi-QoS flow find tests passed (QFIs: %d, %d, %d)\n", qfi, qfi2, qfi3);
+
+  // Test DRB creation with multiple QoS flows
+  seq_arr_t drbs = {0};
+  seq_arr_init(&drbs, sizeof(drb_t));
+  nr_pdcp_configuration_t pdcp = {.drb.discard_timer = 100, .drb.sn_size = 18, .drb.t_reordering = 50};
+
+  drb_t *drb = nr_rrc_add_drb(&drbs, session_id, &pdcp);
+  AssertFatal(drb, "Failed to create DRB with multiple QoS flows");
+  LOG_A(NR_RRC, "DRB created successfully with ID %d and %d QoS flows\n", drb->drb_id, seq_arr_size(&in.qos));
+
+  seq_arr_free(&drbs, free_drb);
   seq_arr_free(&pduSessions, free_pdusession);
+  LOG_A(NR_RRC, "QoS test completed successfully\n");
 }
 
 int main()
@@ -166,7 +203,7 @@ int main()
   test_rrc_pdu_session();
   // DRB
   test_rrc_drb();
-  // QoS
+  // QoS (including multi-QoS)
   test_rrc_qos();
   LOG_A(NR_RRC, "All RRC Bearers tests passed successfully!\n");
   return 0;
