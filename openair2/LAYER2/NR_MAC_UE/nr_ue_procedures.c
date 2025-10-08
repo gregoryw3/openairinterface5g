@@ -2969,6 +2969,13 @@ static csi_payload_t get_ssb_rsrp_payload(NR_UE_MAC_INST_t *mac,
         bits += ssbri_bits;
       }
 
+      // from the second SSB, differential report
+      for (int i = 1; i < nb_meas; i++) {
+        ssbi = sorted_rsrp_measurements[i].ssb_index;
+        temp_payload |= (reverse_bits(ssbi, ssbri_bits) << bits);
+        bits += ssbri_bits;
+      }
+
       uint8_t rsrp_idx = get_rsrp_index(sorted_rsrp_measurements[0].ssb_rsrp_dBm);
       temp_payload |= (reverse_bits(rsrp_idx, 7) << bits);
       bits += 7; // 7 bits for highest RSRP
