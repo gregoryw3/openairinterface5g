@@ -773,6 +773,12 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
   } else if (req->reconfig_compl) {
     LOG_I(NR_MAC, "DU received confirmation of successful RRC Reconfiguration\n");
     if (UE->reconfigSpCellConfig) {
+      if (UE->await_reconfig) {
+        // in case of reestablishment, the spCellConfig had to be released
+        // temporarily. Reapply now before doing the reconfiguration.
+        UE->CellGroup->spCellConfig = UE->reconfigSpCellConfig;
+        UE->await_reconfig = false;
+      }
       UE->reconfigSpCellConfig = NULL;
       for (int i = 1; i < seq_arr_size(&UE->UE_sched_ctrl.lc_config); ++i) {
         nr_lc_config_t *c = seq_arr_at(&UE->UE_sched_ctrl.lc_config, i);
