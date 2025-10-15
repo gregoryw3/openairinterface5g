@@ -318,7 +318,7 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
         } break;
     }
   }
- 
+
   if (num_pdsch > 0) {
     VCD_SIGNAL_DUMPER_DUMP_FUNCTION_BY_NAME(VCD_SIGNAL_DUMPER_FUNCTIONS_GENERATE_DLSCH,1);
     LOG_D(PHY, "PDSCH generation started (%d) in frame %d.%d\n", num_pdsch, frame, slot);
@@ -1110,13 +1110,21 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
       srs_est = -1;
     }
 
-    T(T_GNB_PHY_UL_FREQ_CHANNEL_ESTIMATE,
-      T_INT(0),
-      T_INT(srs_pdu->rnti),
-      T_INT(frame_rx),
-      T_INT(0),
-      T_INT(0),
-      T_BUFFER(srs_estimated_channel_freq[0][0], symb_sz * sizeof(int32_t)));
+    if (T_stdout == 0 || T_stdout == 2) {
+      c16_t srs_freq[symb_sz];
+      memset(srs_freq, 0, symb_sz * sizeof(c16_t));
+      int len1 = symb_sz - frame_parms->first_carrier_offset;
+      int len2 = symb_sz - len1;
+      memcpy(srs_freq, &srs_estimated_channel_freq[0][0][frame_parms->first_carrier_offset], len1 * sizeof(c16_t));
+      memcpy(&srs_freq[len1], srs_estimated_channel_freq[0][0], len2 * sizeof(c16_t));
+      T(T_GNB_PHY_UL_FREQ_CHANNEL_ESTIMATE,
+        T_INT(0),
+        T_INT(srs_pdu->rnti),
+        T_INT(frame_rx),
+        T_INT(0),
+        T_INT(0),
+        T_BUFFER(srs_freq, symb_sz * sizeof(int32_t)));
+    }
 
     T(T_GNB_PHY_UL_TIME_CHANNEL_ESTIMATE,
       T_INT(0),
