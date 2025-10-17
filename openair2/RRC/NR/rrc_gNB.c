@@ -703,7 +703,7 @@ nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC
   NR_SRB_ToAddModList_t *SRBs = createSRBlist(UE, srb_reest_bitmap);
   NR_DRB_ToAddModList_t *DRBs = createDRBlist(UE, drb_reestablish, do_integrity, do_ciphering);
 
-  nr_rrc_reconfig_param_t params = {.cell_group_config = UE->masterCellGroup,
+  nr_rrc_reconfig_param_t params = {.cgc = &UE->mcg,
                                     .transaction_id = xid,
                                     .drb_config_list = DRBs,
                                     .drb_release_list = UE->DRB_ReleaseList,
@@ -1128,7 +1128,7 @@ static void rrc_gNB_process_RRCReestablishmentComplete(gNB_RRC_INST *rrc, gNB_RR
 
   uint8_t new_xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
   ue_p->xids[new_xid] = RRC_REESTABLISH_COMPLETE;
-  nr_rrc_reconfig_param_t params = {.cell_group_config = cellGroupConfig,
+  nr_rrc_reconfig_param_t params = {.cgc = &ue_p->mcg,
                                     .meas_config = ue_p->measConfig,
                                     .drb_config_list = DRBs,
                                     .srb_config_list = SRBs,
@@ -1156,16 +1156,7 @@ int nr_rrc_reconfiguration_req(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p, const int 
   ue_p->xids[xid] = RRC_DEDICATED_RECONF;
   ue_p->ongoing_reconfiguration = true;
 
-  NR_CellGroupConfig_t *masterCellGroup = ue_p->masterCellGroup;
-  if (dl_bwp_id > 0) {
-    *masterCellGroup->spCellConfig->spCellConfigDedicated->firstActiveDownlinkBWP_Id = dl_bwp_id;
-    *masterCellGroup->spCellConfig->spCellConfigDedicated->defaultDownlinkBWP_Id = dl_bwp_id;
-  }
-  if (ul_bwp_id > 0) {
-    *masterCellGroup->spCellConfig->spCellConfigDedicated->uplinkConfig->firstActiveUplinkBWP_Id = ul_bwp_id;
-  }
-
-  nr_rrc_reconfig_param_t params = {.cell_group_config = masterCellGroup, .transaction_id = xid};
+  nr_rrc_reconfig_param_t params = {.cgc = &ue_p->mcg, .transaction_id = xid};
   byte_array_t msg = do_RRCReconfiguration(&params);
   if (msg.len <= 0) {
     LOG_E(NR_RRC, "UE %d: Failed to generate RRCReconfiguration\n", ue_p->rrc_ue_id);
@@ -1176,6 +1167,17 @@ int nr_rrc_reconfiguration_req(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p, const int 
   free_byte_array(msg);
   free_RRCReconfiguration_params(params);
   return 0;
+}
+
+static void store_cgc(gNB_RRC_UE_t *UE, const byte_array_t *cgc)
+{
+  LOG_D(RRC, "UE %04x storing CellGroupConfig encoded bytes for transparent forwarding (len=%ld)\n", UE->rnti, cgc->len);
+
+  free_byte_array(UE->mcg);
+  UE->mcg = copy_byte_array(*cgc);
+
+  if (LOG_DEBUGFLAG(DEBUG_ASN1))
+    dump_cgc(UE->mcg.buf, UE->mcg.len);
 }
 
 static void rrc_handle_RRCSetupRequest(gNB_RRC_INST *rrc,
@@ -1235,19 +1237,12 @@ static void rrc_handle_RRCSetupRequest(gNB_RRC_INST *rrc,
     rrc_gNB_generate_RRCReject(rrc, ue_context_p);
     return;
   }
-  NR_CellGroupConfig_t *cellGroupConfig = NULL;
-  asn_dec_rval_t dec_rval = uper_decode_complete(NULL,
-                                                 &asn_DEF_NR_CellGroupConfig,
-                                                 (void **)&cellGroupConfig,
-                                                 msg->du2cu_rrc_container,
-                                                 msg->du2cu_rrc_container_length);
-  AssertFatal(dec_rval.code == RC_OK && dec_rval.consumed > 0, "Cell group config decode error\n");
 
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
-  UE = &ue_context_p->ue_context;
+  byte_array_t cgc = {.buf = msg->du2cu_rrc_container, .len = msg->du2cu_rrc_container_length};
+  store_cgc(UE, &cgc);
   UE->establishment_cause = rrcSetupRequest->establishmentCause;
   UE->nr_cellid = msg->nr_cellid;
-  UE->masterCellGroup = cellGroupConfig;
   UE->ongoing_reconfiguration = false;
   UE->measConfig = nr_rrc_get_measconfig(rrc, UE->nr_cellid);
   activate_srb(UE, 1);
@@ -1378,9 +1373,9 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
     f1u_dl_gtp_rollback(UE);
 
     /* we need the original CellGroupConfig */
-    ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->masterCellGroup);
-    UE->masterCellGroup = source_ctx->old_cellGroupConfig;
-    source_ctx->old_cellGroupConfig = NULL;
+    free_byte_array(UE->mcg);
+    UE->mcg = source_ctx->old_cgc;
+    FREE_AND_ZERO_BYTE_ARRAY(source_ctx->old_cgc);
 
     /* update to old DU assoc id -- RNTI + secondary DU UE ID further below */
     f1_ue_data_t ue_data = cu_get_f1_ue_data(UE->rrc_ue_id);
@@ -2268,6 +2263,22 @@ void e1_notify_pdcp_status(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const ngap_drb_s
   free_e1ap_context_mod_request(&req);
 }
 
+static NR_MeasGapConfig_t *get_meas_gap_config(const f1ap_du_to_cu_rrc_info_t *du_to_cu_rrc_info)
+{
+  if (!du_to_cu_rrc_info->meas_gap_config) {
+    return NULL;
+  }
+
+  NR_MeasGapConfig_t *measGapConfig = NULL;
+  asn_dec_rval_t dec_rval = uper_decode_complete(NULL,
+                                                 &asn_DEF_NR_MeasGapConfig,
+                                                 (void **)&measGapConfig,
+                                                 (uint8_t *)du_to_cu_rrc_info->meas_gap_config->buf,
+                                                 du_to_cu_rrc_info->meas_gap_config->len);
+  AssertFatal(dec_rval.code == RC_OK && dec_rval.consumed > 0, "measGapConfig decode error\n");
+  return measGapConfig;
+}
+
 static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance_t instance)
 {
   f1ap_ue_context_setup_resp_t *resp = &F1AP_UE_CONTEXT_SETUP_RESP(msg_p);
@@ -2280,30 +2291,15 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
   UE->f1_ue_context_active = true;
 
-  NR_CellGroupConfig_t *cellGroupConfig = NULL;
+  // Store the encoded CellGroupConfig for transparent forwarding
   byte_array_t *cgc = &resp->du_to_cu_rrc_info.cell_group_config;
-  asn_dec_rval_t dec_rval =
-      uper_decode_complete(NULL, &asn_DEF_NR_CellGroupConfig, (void **)&cellGroupConfig, (uint8_t *)cgc->buf, cgc->len);
-  AssertFatal(dec_rval.code == RC_OK && dec_rval.consumed > 0, "Cell group config decode error\n");
+  store_cgc(UE, cgc);
 
-  if (resp->du_to_cu_rrc_info.meas_gap_config) {
-    NR_MeasGapConfig_t *measGapConfig = NULL;
-    asn_dec_rval_t dec_rval_mgc = uper_decode_complete(NULL,
-                                                       &asn_DEF_NR_MeasGapConfig,
-                                                       (void **)&measGapConfig,
-                                                       (uint8_t *)resp->du_to_cu_rrc_info.meas_gap_config->buf,
-                                                       resp->du_to_cu_rrc_info.meas_gap_config->len);
-    AssertFatal(dec_rval_mgc.code == RC_OK && dec_rval_mgc.consumed > 0, "measGapConfig decode error\n");
+  // Process measurement gap config if present
+  NR_MeasGapConfig_t *measGapConfig = get_meas_gap_config(&resp->du_to_cu_rrc_info);
+  if (measGapConfig) {
     UE->measConfig->measGapConfig = measGapConfig;
   }
-
-  if (UE->masterCellGroup) {
-    ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->masterCellGroup);
-    LOG_I(RRC, "UE %04x replacing existing CellGroupConfig with new one received from DU\n", UE->rnti);
-  }
-  UE->masterCellGroup = cellGroupConfig;
-  if (LOG_DEBUGFLAG(DEBUG_ASN1))
-    xer_fprint(stdout, &asn_DEF_NR_CellGroupConfig, UE->masterCellGroup);
 
   if (!IS_SA_MODE(get_softmodem_params())) {
     rrc_add_nsa_user_resp(rrc, UE, resp);
@@ -2399,7 +2395,7 @@ static void rrc_delete_ue_data(gNB_RRC_UE_t *UE)
   if (UE->ho_context)
     nr_rrc_finalize_ho(UE);
   ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, UE->UE_Capability_nr);
-  ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->masterCellGroup);
+  free_byte_array(UE->mcg);
   ASN_STRUCT_FREE(asn_DEF_NR_MeasResults, UE->measResults);
   FREE_AND_ZERO_BYTE_ARRAY(UE->ue_cap_buffer);
   free_MeasConfig(UE->measConfig);
@@ -2462,21 +2458,15 @@ static void rrc_CU_process_ue_context_modification_response(MessageDef *msg_p, i
   }
 
   if (resp->du_to_cu_rrc_info) {
-    NR_CellGroupConfig_t *cellGroupConfig = NULL;
     byte_array_t *cgc = &resp->du_to_cu_rrc_info->cell_group_config;
-    asn_dec_rval_t dec_rval =
-        uper_decode_complete(NULL, &asn_DEF_NR_CellGroupConfig, (void **)&cellGroupConfig, (uint8_t *)cgc->buf, cgc->len);
-    AssertFatal(dec_rval.code == RC_OK && dec_rval.consumed > 0, "Cell group config decode error\n");
 
     /* hack for interoperability with srsRAN: ignore cell group config if empty */
     /* cell group config is empty if buffer length is 2 and content is all 0 */
     bool cgc_is_empty = cgc->len == 2 && cgc->buf[0] == 0 && cgc->buf[1] == 0;
     if (!cgc_is_empty) {
-      if (UE->masterCellGroup) {
-        ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->masterCellGroup);
-        LOG_I(RRC, "UE %04x replacing existing CellGroupConfig with new one received from DU\n", UE->rnti);
-      }
-      UE->masterCellGroup = cellGroupConfig;
+      // Store the encoded CellGroupConfig for transparent forwarding
+      store_cgc(UE, cgc);
+
       rrc_gNB_generate_dedicatedRRCReconfiguration(rrc, UE);
     } else {
       LOG_W(NR_RRC, "hack: UE %d: ignore empty CellGroupConfig in UEContextModificationResponse\n", UE->rrc_ue_id);
@@ -2533,31 +2523,12 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
           UE->rrc_ue_id,
           UE->rnti);
 
-    NR_CellGroupConfig_t *cellGroupConfig = NULL;
-    asn_dec_rval_t dec_rval = uper_decode_complete(NULL,
-                                                   &asn_DEF_NR_CellGroupConfig,
-                                                   (void **)&cellGroupConfig,
-                                                   (uint8_t *)required->du_to_cu_rrc_information->cellGroupConfig,
-                                                   required->du_to_cu_rrc_information->cellGroupConfig_length);
-    if (dec_rval.code != RC_OK && dec_rval.consumed == 0) {
-      LOG_E(RRC, "Cell group config decode error, refusing reconfiguration\n");
-      f1ap_ue_context_modif_refuse_t refuse = {
-        .gNB_CU_ue_id = required->gNB_CU_ue_id,
-        .gNB_DU_ue_id = required->gNB_DU_ue_id,
-        .cause = F1AP_CAUSE_PROTOCOL,
-        .cause_value = F1AP_CauseProtocol_transfer_syntax_error,
-      };
-      rrc->mac_rrc.ue_context_modification_refuse(msg_p->ittiMsgHeader.originInstance, &refuse);
-      return;
-    }
+    // Store the encoded CellGroupConfig for transparent forwarding
+    uint8_t *cgc_buf = required->du_to_cu_rrc_information->cellGroupConfig;
+    size_t cgc_len = required->du_to_cu_rrc_information->cellGroupConfig_length;
 
-    if (UE->masterCellGroup) {
-      ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->masterCellGroup);
-      LOG_I(RRC, "UE %d/RNTI %04x replacing existing CellGroupConfig with new one received from DU\n", UE->rrc_ue_id, UE->rnti);
-    }
-    UE->masterCellGroup = cellGroupConfig;
-    if (LOG_DEBUGFLAG(DEBUG_ASN1))
-      xer_fprint(stdout, &asn_DEF_NR_CellGroupConfig, UE->masterCellGroup);
+    byte_array_t temp_cgc = {.buf = cgc_buf, .len = cgc_len};
+    store_cgc(UE, &temp_cgc);
 
     /* trigger reconfiguration */
     if (!UE->ongoing_reconfiguration)

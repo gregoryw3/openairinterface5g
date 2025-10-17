@@ -50,6 +50,7 @@
 
 #include "uper_encoder.h"
 #include "uper_decoder.h"
+#include "NR_ServingCellConfig.h"
 
 #include "SIMULATION/TOOLS/sim.h" // for taus
 
@@ -3937,6 +3938,29 @@ void nr_mac_trigger_reconfiguration(const gNB_MAC_INST *nrmac, const NR_UE_info_
                                                                UE->current_DL_BWP.bwp_id,
                                                                new_bwp_id);
   }
+  /* Force desired BWP IDs only when we are NOT executing an explicit BWP switch here.
+   * When new_bwp_id >= 0, update_cellGroupConfig_for_BWP_switch() handles BWP fields. */
+  if (new_bwp_id < 0) {
+    NR_CellGroupConfig_t *cg = cellGroup_for_UE ? cellGroup_for_UE : UE->CellGroup;
+    if (cg && cg->spCellConfig && cg->spCellConfig->spCellConfigDedicated) {
+      NR_ServingCellConfig_t *scd = cg->spCellConfig->spCellConfigDedicated;
+      if (UE->current_DL_BWP.bwp_id > 0) {
+        if (!scd->firstActiveDownlinkBWP_Id)
+          scd->firstActiveDownlinkBWP_Id = calloc_or_fail(1, sizeof(*scd->firstActiveDownlinkBWP_Id));
+        *scd->firstActiveDownlinkBWP_Id = UE->current_DL_BWP.bwp_id;
+
+        if (!scd->defaultDownlinkBWP_Id)
+          scd->defaultDownlinkBWP_Id = calloc_or_fail(1, sizeof(*scd->defaultDownlinkBWP_Id));
+        *scd->defaultDownlinkBWP_Id = UE->current_DL_BWP.bwp_id;
+      }
+      if (UE->current_UL_BWP.bwp_id > 0 && scd->uplinkConfig) {
+        if (!scd->uplinkConfig->firstActiveUplinkBWP_Id)
+          scd->uplinkConfig->firstActiveUplinkBWP_Id = calloc_or_fail(1, sizeof(*scd->uplinkConfig->firstActiveUplinkBWP_Id));
+        *scd->uplinkConfig->firstActiveUplinkBWP_Id = UE->current_UL_BWP.bwp_id;
+      }
+    }
+  }
+
   uint8_t buf[2048];
   asn_enc_rval_t enc_rval = uper_encode_to_buffer(&asn_DEF_NR_CellGroupConfig,
                                                   NULL,
