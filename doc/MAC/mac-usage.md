@@ -259,7 +259,7 @@ configuration](../RRC/rrc-usage.md) as well for SIB configuration.
   (38.214 section 5.1.2.1.1)
 * `do_CSIRS` (default 0): flag whether to use channel-state information
   reference signal (CSI-RS)
-* `do_SRS` (default 0): flag whether to use sounding reference signal (SRS)
+* `do_SRS` (default no SRS): string to define SRS type (periodic or aperiodic)
 * `CSI_report_type` (default `ssb_rsrp`): parameter to enable different CSI reporting (options: `ssb_rsrp`, `ssb_sinr` and `cri_rsrp`)
   Default setting of CSI reporting quantity is SSB-RSRP.
 * `min_rxtxtime` (default 2): minimum feedback time for UE to respond to
