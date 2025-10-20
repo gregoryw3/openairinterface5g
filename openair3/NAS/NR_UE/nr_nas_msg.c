@@ -1548,10 +1548,17 @@ static void handle_pdu_session_accept(uint8_t *pdu_buffer, uint32_t msg_length, 
     LOG_E(NAS, "decode_pdu_session_establishment_accept_msg failure\n");
 
   // process PDU Session
-  if (msg.pdu_addr_ie.pdu_length)
+
+  if (msg.pdu_type == PDU_SESSION_TYPE_ETHER) {
+    create_ue_eth_if(instance, sm_header.pdu_session_id);
+  } else if (msg.pdu_addr_ie.pdu_length) {
     process_pdu_session_addr(&msg, instance, sm_header.pdu_session_id);
-  else
-    LOG_W(NAS, "Optional PDU Address IE was not provided\n");
+  } else {
+    LOG_W(NAS,
+          "Optional PDU Address IE was not provided, ignoring PDU session ID %d type %d\n",
+          sm_header.pdu_session_id,
+          msg.pdu_type);
+  }
   
   set_qfi(msg.qos_rules.rule->qfi, sm_header.pdu_session_id, instance);
 }

@@ -63,6 +63,15 @@ int tun_init_mbms(char *ifname);
 bool tun_config(const char* ifname, const char *ipv4, const char *ipv6);
 
 /*!
+ * \brief Initializes and activates the TAP interface.
+ * \param[in] ifname name of the interface
+ * \return true on success, otherwise false
+ * \note
+ * @ingroup  _nas
+ */
+bool tap_config(const char* ifname);
+
+/*!
  * \brief Setup a IPv4 rule in table (interface_id - 1 + 10000) and route to
  * force packets coming into interface back through it, and workaround
  * net.ipv4.conf.all.rp_filter=2 (strict source filtering would filter out
