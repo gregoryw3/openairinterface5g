@@ -128,7 +128,7 @@ int main(int argc, char *argv[])
   InitSinLUT();
 
   int c;
-  while ((c = getopt(argc, argv, "--:O:a:b:c:d:e:f:g:h:i:k:l:m:n:p:s:u:y:z:A:B:C:H:PR:S:L:")) != -1) {
+  while ((c = getopt(argc, argv, "--:O:a:b:c:d:e:f:g:h:i:kl:m:n:p:s:u:y:z:A:B:C:H:PR:S:L:")) != -1) {
     /* ignore long options starting with '--', option '-O' and their arguments that are handled by configmodule */
     /* with this opstring getopt returns 1 for non-option arguments, refer to 'man 3 getopt' */
     if (c == 1 || c == '-' || c == 'O')
@@ -627,6 +627,9 @@ int main(int argc, char *argv[])
       uint8_t N_ap = 1 << srs->srs_pdu.num_ant_ports;
       uint8_t nb_antennas_rx = fp->nb_antennas_rx;
       int16_t snr_per_rb[srs->srs_pdu.bwp_size];
+      uint16_t timing_advance_offset[nb_antennas_rx];
+      int16_t timing_advance_offset_nsec[nb_antennas_rx];
+      int16_t srs_toa[nb_antennas_rx];
       int srs_est;
       c16_t srs_estimated_channel_freq[nb_antennas_rx][N_ap][ofdm_symbol_size * N_symb_SRS] __attribute__((aligned(32)));
       c16_t srs_estimated_channel_time[nb_antennas_rx][N_ap][ofdm_symbol_size] __attribute__((aligned(32)));
@@ -643,12 +646,26 @@ int main(int argc, char *argv[])
                            &srs_est,
                            srs_estimated_channel_freq,
                            srs_estimated_channel_time,
-                           snr_per_rb);
+                           snr_per_rb,
+                           timing_advance_offset,
+                           timing_advance_offset_nsec,
+                           srs_toa);
 
-      start_meas(&gNB->srs_timing_advance_stats);
-      nr_est_timing_advance_srs(fp, srs_estimated_channel_time[0]);
-      stop_meas(&gNB->srs_timing_advance_stats);
       sum_srs_snr += pow(10, (double)gNB->srs->snr / 10.0);
+
+      for (int ant_idx = 0; ant_idx < nb_antennas_rx; ant_idx++) {
+        LOG_I(NR_PHY,
+              "SRS estimatd ToA %d [RX ant %d]: TA offset %d, TA offset ns %d \n",
+              srs_toa[ant_idx],
+              ant_idx,
+              timing_advance_offset[ant_idx],
+              timing_advance_offset_nsec[ant_idx]);
+        if (srs_toa[ant_idx] == delay) {
+          ret = 0;
+        } else {
+          ret = 1;
+        }
+      }
       stop_meas(&gNB->rx_srs_stats);
     } // trail loop
     sum_srs_snr /= n_trials;
