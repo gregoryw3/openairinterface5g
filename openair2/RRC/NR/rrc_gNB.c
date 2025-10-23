@@ -1060,46 +1060,9 @@ static void rrc_gNB_process_RRCReestablishmentComplete(gNB_RRC_INST *rrc, gNB_RR
 {
   LOG_I(NR_RRC, "UE %d Processing NR_RRCReestablishmentComplete from UE\n", ue_p->rrc_ue_id);
 
-  int i = 0;
-
   ue_p->xids[xid] = RRC_ACTION_NONE;
 
   ue_p->Srb[1].Active = 1;
-
-  NR_CellGroupConfig_t *cellGroupConfig = calloc(1, sizeof(NR_CellGroupConfig_t));
-
-  cellGroupConfig->spCellConfig = ue_p->masterCellGroup->spCellConfig;
-  cellGroupConfig->mac_CellGroupConfig = ue_p->masterCellGroup->mac_CellGroupConfig;
-  cellGroupConfig->physicalCellGroupConfig = ue_p->masterCellGroup->physicalCellGroupConfig;
-  cellGroupConfig->rlc_BearerToReleaseList = NULL;
-  cellGroupConfig->rlc_BearerToAddModList = calloc(1, sizeof(*cellGroupConfig->rlc_BearerToAddModList));
-
-  /*
-   * Get SRB2, DRB configuration from the existing UE context,
-   * also start from SRB2 (i=1) and not from SRB1 (i=0).
-   */
-  for (i = 1; i < ue_p->masterCellGroup->rlc_BearerToAddModList->list.count; ++i)
-    asn1cSeqAdd(&cellGroupConfig->rlc_BearerToAddModList->list, ue_p->masterCellGroup->rlc_BearerToAddModList->list.array[i]);
-
-  /*
-   * At this stage, PDCP entity are re-established and reestablishRLC is flagged
-   * with RRCReconfiguration to complete RLC re-establishment of remaining bearers
-   */
-  for (i = 0; i < cellGroupConfig->rlc_BearerToAddModList->list.count; i++) {
-    asn1cCallocOne(cellGroupConfig->rlc_BearerToAddModList->list.array[i]->reestablishRLC,
-                   NR_RLC_BearerConfig__reestablishRLC_true);
-  }
-
-  /* TODO: remove a reconfigurationWithSync, we don't need it for
-   * reestablishment. The whole reason why this might be here is that we store
-   * the CellGroupConfig (after handover), and simply reuse it for
-   * reestablishment, instead of re-requesting the CellGroupConfig from the DU.
-   * Hence, add below hack; the solution would be to request the
-   * CellGroupConfig from the DU when doing reestablishment. */
-  if (cellGroupConfig->spCellConfig && cellGroupConfig->spCellConfig->reconfigurationWithSync) {
-    ASN_STRUCT_FREE(asn_DEF_NR_ReconfigurationWithSync, cellGroupConfig->spCellConfig->reconfigurationWithSync);
-    cellGroupConfig->spCellConfig->reconfigurationWithSync = NULL;
-  }
 
   /* Re-establish SRB2 according to clause 5.3.5.6.3 of 3GPP TS 38.331
    * (SRB1 is re-established with RRCReestablishment message)
@@ -1117,37 +1080,26 @@ static void rrc_gNB_process_RRCReestablishmentComplete(gNB_RRC_INST *rrc, gNB_RR
   /* PDCP Reestablishment of DRBs according to 5.3.5.6.5 of 3GPP TS 38.331 (over E1) */
   cuup_notify_reestablishment(rrc, ue_p);
 
-  /* Create srb-ToAddModList, 3GPP TS 38.331 RadioBearerConfig:
-   * do not re-establish PDCP for SRB1, when resuming an RRC connection,
-   * or at the first reconfiguration after RRC connection reestablishment in NR */
-  NR_SRB_ToAddModList_t *SRBs = createSRBlist(ue_p, 1 << SRB2); // Re-establish PDCP for SRB2 only
-  /* Create drb-ToAddModList */
-  bool do_integrity = rrc->security.do_drb_integrity;
-  bool do_ciphering = rrc->security.do_drb_ciphering;
-  NR_DRB_ToAddModList_t *DRBs = createDRBlist(ue_p, true, do_integrity, do_ciphering);
+  // Request DU to provide CellGroupConfig with reestablishRLC flags for re-establishment
+  // According to TS 38.473 transparency requirements, CU should not construct or re-encode CellGroupConfig
+  f1_ue_data_t ue_data = cu_get_f1_ue_data(ue_p->rrc_ue_id);
+  RETURN_IF_INVALID_ASSOC_ID(ue_data.du_assoc_id);
 
-  uint8_t new_xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
-  ue_p->xids[new_xid] = RRC_REESTABLISH_COMPLETE;
-  nr_rrc_reconfig_param_t params = {.cgc = &ue_p->mcg,
-                                    .meas_config = ue_p->measConfig,
-                                    .drb_config_list = DRBs,
-                                    .srb_config_list = SRBs,
-                                    .transaction_id = new_xid};
-  byte_array_t msg = do_RRCReconfiguration(&params);
-  if (msg.len <= 0) {
-    LOG_E(NR_RRC, "UE %d: Failed to generate RRCReconfiguration\n", ue_p->rrc_ue_id);
-    return;
-  }
-  LOG_DUMPMSG(NR_RRC, DEBUG_RRC, msg.buf, msg.len, "[MSG] RRC Reconfiguration\n");
-  LOG_I(NR_RRC,
-        "UE %d RNTI %04x: Generate NR_RRCReconfiguration after reestablishment complete (bytes %ld)\n",
-        ue_p->rrc_ue_id,
-        ue_p->rnti,
-        msg.len);
-  const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_rrcReconfiguration;
-  nr_rrc_transfer_protected_rrc_message(rrc, ue_p, DL_SCH_LCID_DCCH, msg_id, msg.buf, msg.len);
-  free_RRCReconfiguration_params(params);
-  free_byte_array(msg);
+  f1ap_ue_context_mod_req_t ue_context_modif_req = {
+      .gNB_CU_ue_id = ue_p->rrc_ue_id,
+      .gNB_DU_ue_id = ue_data.secondary_ue,
+  };
+
+  // Request CellGroupConfig from DU in the response
+  ue_context_modif_req.gNB_DU_Configuration_Query = calloc_or_fail(1, sizeof(bool));
+  *ue_context_modif_req.gNB_DU_Configuration_Query = true;
+
+  /** Send UE context modification request to DU, which will respond with CellGroupConfig
+   * containing reestablishRLC flags for re-establishment.
+   * The response will be handled in rrc_CU_process_ue_context_modification_response()
+   * which will store the encoded CellGroupConfig and trigger RRC Reconfiguration */
+  rrc->mac_rrc.ue_context_modification_request(ue_data.du_assoc_id, &ue_context_modif_req);
+
 }
 
 int nr_rrc_reconfiguration_req(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p, const int dl_bwp_id, const int ul_bwp_id)
@@ -2279,6 +2231,83 @@ static NR_MeasGapConfig_t *get_meas_gap_config(const f1ap_du_to_cu_rrc_info_t *d
   return measGapConfig;
 }
 
+/** @brief Detect if CellGroupConfig indicates re-establishment scenario
+ *  @param cgc Encoded CellGroupConfig bytes
+ *  @return true if re-establishment is detected (any RLC bearer has reestablishRLC=true), false otherwise */
+static bool rrc_detect_reestablishment(const byte_array_t *cgc)
+{
+  if (!cgc || !cgc->buf || cgc->len == 0) {
+    return false;
+  }
+
+  NR_CellGroupConfig_t *temp_cellGroupConfig = NULL;
+  asn_dec_rval_t dec_rval =
+      uper_decode_complete(NULL, &asn_DEF_NR_CellGroupConfig, (void **)&temp_cellGroupConfig, cgc->buf, cgc->len);
+  if (dec_rval.code != RC_OK || dec_rval.consumed == 0) {
+    LOG_W(NR_RRC,
+          "Failed to decode CellGroupConfig for re-establishment detection (code=%d, consumed=%zu)\n",
+          dec_rval.code,
+          dec_rval.consumed);
+    return false;
+  }
+
+  bool is_reestablishment = false;
+  // Check if any RLC bearer has reestablishRLC flag set
+  if (temp_cellGroupConfig->rlc_BearerToAddModList && temp_cellGroupConfig->rlc_BearerToAddModList->list.count > 0) {
+    for (int i = 0; i < temp_cellGroupConfig->rlc_BearerToAddModList->list.count; i++) {
+      if (temp_cellGroupConfig->rlc_BearerToAddModList->list.array[i]->reestablishRLC
+          && *temp_cellGroupConfig->rlc_BearerToAddModList->list.array[i]->reestablishRLC
+                 == NR_RLC_BearerConfig__reestablishRLC_true) {
+        is_reestablishment = true;
+        break;
+      }
+    }
+  }
+  ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, temp_cellGroupConfig);
+  return is_reestablishment;
+}
+
+/** @brief Generate and send first RRC Reconfiguration after re-establishment
+ *  @param rrc RRC instance
+ *  @param UE UE context */
+static void rrc_gNB_first_reconfiguration_after_reestablishment(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
+{
+  LOG_I(RRC, "UE %04x: Re-establishment scenario detected, handling re-establishment complete\n", UE->rnti);
+
+  // Set transaction ID for re-establishment complete
+  uint8_t new_xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
+  UE->xids[new_xid] = RRC_REESTABLISH_COMPLETE;
+
+  // Create SRB and DRB lists for re-establishment
+  NR_SRB_ToAddModList_t *SRBs = createSRBlist(UE, 1 << SRB2); // Re-establish PDCP for SRB2 only
+  bool do_integrity = rrc->security.do_drb_integrity;
+  bool do_ciphering = rrc->security.do_drb_ciphering;
+  NR_DRB_ToAddModList_t *DRBs = createDRBlist(UE, true, do_integrity, do_ciphering);
+
+  // Generate RRC Reconfiguration with re-establishment parameters
+  LOG_I(RRC, "UE %04x: Generating RRC Reconfiguration with transparent CellGroupConfig + SRB/DRB lists\n", UE->rnti);
+  nr_rrc_reconfig_param_t params = {.cgc = &UE->mcg,
+                                    .meas_config = UE->measConfig,
+                                    .drb_config_list = DRBs,
+                                    .srb_config_list = SRBs,
+                                    .transaction_id = new_xid};
+  byte_array_t msg = do_RRCReconfiguration(&params);
+  if (msg.len <= 0) {
+    LOG_E(NR_RRC, "UE %d: Failed to generate RRCReconfiguration for re-establishment\n", UE->rrc_ue_id);
+    free_RRCReconfiguration_params(params);
+    return;
+  }
+  LOG_I(NR_RRC,
+        "UE %d RNTI %04x: Generate NR_RRCReconfiguration after re-establishment complete (bytes %ld)\n",
+        UE->rrc_ue_id,
+        UE->rnti,
+        msg.len);
+  const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_rrcReconfiguration;
+  nr_rrc_transfer_protected_rrc_message(rrc, UE, DL_SCH_LCID_DCCH, msg_id, msg.buf, msg.len);
+  free_RRCReconfiguration_params(params);
+  free_byte_array(msg);
+}
+
 static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance_t instance)
 {
   f1ap_ue_context_setup_resp_t *resp = &F1AP_UE_CONTEXT_SETUP_RESP(msg_p);
@@ -2467,7 +2496,13 @@ static void rrc_CU_process_ue_context_modification_response(MessageDef *msg_p, i
       // Store the encoded CellGroupConfig for transparent forwarding
       store_cgc(UE, cgc);
 
-      rrc_gNB_generate_dedicatedRRCReconfiguration(rrc, UE);
+      // Check if this is a re-establishment scenario by examining the CellGroupConfig
+      if (rrc_detect_reestablishment(cgc)) {
+        rrc_gNB_first_reconfiguration_after_reestablishment(rrc, UE);
+      } else {
+        // Normal reconfiguration scenario
+        rrc_gNB_generate_dedicatedRRCReconfiguration(rrc, UE);
+      }
     } else {
       LOG_W(NR_RRC, "hack: UE %d: ignore empty CellGroupConfig in UEContextModificationResponse\n", UE->rrc_ue_id);
     }

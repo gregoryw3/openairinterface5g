@@ -775,13 +775,11 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
   } else if (req->reconfig_compl) {
     LOG_I(NR_MAC, "DU received confirmation of successful RRC Reconfiguration\n");
     if (UE->reconfigSpCellConfig) {
-      // in case of reestablishment, the spCellConfig had to be released
-      // temporarily. Reapply now before doing the reconfiguration.
-      UE->CellGroup->spCellConfig = UE->reconfigSpCellConfig;
       UE->reconfigSpCellConfig = NULL;
       for (int i = 1; i < seq_arr_size(&UE->UE_sched_ctrl.lc_config); ++i) {
         nr_lc_config_t *c = seq_arr_at(&UE->UE_sched_ctrl.lc_config, i);
         c->suspended = false;
+        LOG_I(NR_MAC, "UE %04x: Re-establishing RLC for LCID %d\n", UE->rnti, c->lcid);
         nr_rlc_reestablish_entity(req->gNB_DU_ue_id, c->lcid);
       }
     }
@@ -801,6 +799,39 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
   // 3GPP TS 38.473 Clause 8.3.4: If gNB-DU Configuration Query is present, include CellGroupConfig
   if (req->gNB_DU_Configuration_Query != NULL && *req->gNB_DU_Configuration_Query) {
     LOG_I(NR_MAC, "UE %04x: gNB-DU Configuration Query received, will include CellGroupConfig in response\n", UE->rnti);
+
+    // Check if this is a re-establishment scenario
+    bool is_reestablishment = (UE->reconfigSpCellConfig != NULL);
+    if (is_reestablishment) {
+      LOG_I(NR_MAC, "UE %04x: Re-establishment detected, setting reestablishRLC flags\n", UE->rnti);
+      // Set reestablishRLC flags for all RLC bearers
+      struct NR_CellGroupConfig__rlc_BearerToAddModList *addmod = new_CellGroup->rlc_BearerToAddModList;
+      if (addmod && addmod->list.count > 0) {
+        LOG_I(NR_MAC, "UE %04x: CellGroupConfig has %d bearers:\n", UE->rnti, addmod->list.count);
+        for (int i = 0; i < addmod->list.count; ++i) {
+          NR_RLC_BearerConfig_t *bearer = addmod->list.array[i];
+          int lcid = bearer->logicalChannelIdentity;
+          int rb_type = bearer->servedRadioBearer->present;
+          int rb_id = (rb_type == NR_RLC_BearerConfig__servedRadioBearer_PR_srb_Identity)
+                          ? bearer->servedRadioBearer->choice.srb_Identity
+                          : bearer->servedRadioBearer->choice.drb_Identity;
+          if (rb_type == NR_RLC_BearerConfig__servedRadioBearer_PR_srb_Identity && rb_id == 1) {
+            /* SRB1 is already re-established */
+            asn_sequence_del(&addmod->list, i, 1);
+            --i;
+            continue;
+          }
+          LOG_I(NR_MAC, "UE %04x: Re-establishing RLC for LCID %d\n", UE->rnti, lcid);
+          asn1cCallocOne(addmod->list.array[i]->reestablishRLC, NR_RLC_BearerConfig__reestablishRLC_true);
+          // nr_rlc_reestablish_entity(UE->rnti, lcid); // TBC re-establishment will be done in the reconfiguration complete message
+        }
+      }
+      /** During re-establishment, the DU removes spCellConfig from the runtime CellGroup.
+       * Reapply before reconfiguration */
+      DevAssert(new_CellGroup->spCellConfig == NULL);
+      new_CellGroup->spCellConfig = UE->reconfigSpCellConfig;
+    }
+
     resp.du_to_cu_rrc_info = calloc_or_fail(1, sizeof(du_to_cu_rrc_information_t));
     byte_array_t cgc = { .buf = calloc_or_fail(1, 1024) };
     asn_enc_rval_t enc_rval = uper_encode_to_buffer(&asn_DEF_NR_CellGroupConfig,
