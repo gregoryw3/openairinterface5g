@@ -342,6 +342,7 @@ static bool get_blocks(oc_state_t *s) {
 	     (~p[i].f.atomicPacket &0x01),
 	     p[i].f.timerOverflow);
     s->rx_timestamp=p[i].h.timestamp + READ_BLOCK_NB_SAMPLES;
+    /*
     if (llabs((int64_t)s->lastPpsOffset - (int64_t)p[i].h.ppsOffset) > 12)
       // pps_in is based on a real pulse from the GPS. It may have some jitter and drift during time.
       // Thus it is normal to have some diff between theoretical (expected) and real (measured) values.
@@ -349,13 +350,18 @@ static bool get_blocks(oc_state_t *s) {
       // When the board's FPGA starts, the vcxo is not yet discplined to the GPS, thus we may observe
       // some errors until the frequency error algorithm converges
       printf("expected pps offset %u got %u, diff %d, seq num %d\n",
-	     s->lastPpsOffset,
-	     p[i].h.ppsOffset,
-	     p[i].h.ppsOffset- s->lastPpsOffset,
-	     s->seqNum);
+       s->lastPpsOffset,
+       p[i].h.ppsOffset,
+       p[i].h.ppsOffset- s->lastPpsOffset,
+       s->seqNum);
     s->lastPpsOffset = (p[i].h.ppsOffset + READ_BLOCK_NB_SAMPLES )% 122880000 ;
     if (!p[i].h.ppsAlive)
       printf("pps not alive\n");
+    */
+    if (p[i].h.TXlate)
+      printf("TXlate\n");
+    if (p[i].h.TXseqerr)
+      printf("TXseqerr\n");
     if (p[i].f.control1 != magic_footer1 || p[i].f.control2 != magic_footer2)
       printf("footer error\n");
     if (p[i].f.timerOverflow)
@@ -363,6 +369,7 @@ static bool get_blocks(oc_state_t *s) {
     if (p[i].f.atomicPacket) {
       printf("Not atomic\n");
       }
+
     static int last_filler = 0;
     if (last_filler != p[i].f.filler)
       printf("filler changed to %x\n", p[i].f.filler);

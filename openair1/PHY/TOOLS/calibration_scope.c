@@ -32,7 +32,7 @@ typedef struct OAIgraph {
   double *waterFallAvg;
   bool initDone;
   int iteration;
-  void (*funct)(struct OAIgraph *graph, threads_t *);
+  void (*funct)(struct OAIgraph *graph, threads_t *, scopeSample_t *timeDomain, scopeSample_t *freqDomain);
 } OAIgraph_t;
 
 
@@ -42,6 +42,8 @@ typedef struct {
   FL_FORM    *phy_scope;
   OAIgraph_t graph[20];
   FL_OBJECT *button_0;
+  scopeSample_t *timeDomain;
+  scopeSample_t *freqDomain;
 } OAI_phy_scope_t;
 
 typedef struct {
@@ -94,14 +96,15 @@ static void commonGraph(OAIgraph_t *graph, int type, FL_Coord x, FL_Coord y, FL_
   graph->iteration=0;
 }
 
-static OAIgraph_t calibrationCommonGraph(void (*funct)(OAIgraph_t *graph, threads_t *context),
-                                         int type,
-                                         FL_Coord x,
-                                         FL_Coord y,
-                                         FL_Coord w,
-                                         FL_Coord h,
-                                         const char *label,
-                                         FL_COLOR pointColor)
+static OAIgraph_t calibrationCommonGraph(
+    void (*funct)(OAIgraph_t *graph, threads_t *context, scopeSample_t *timeDomain, scopeSample_t *freqDomain),
+    int type,
+    FL_Coord x,
+    FL_Coord y,
+    FL_Coord w,
+    FL_Coord h,
+    const char *label,
+    FL_COLOR pointColor)
 {
   OAIgraph_t graph;
   commonGraph(&graph, type, x, y, w, h, label, pointColor);
@@ -253,35 +256,43 @@ static void genericPowerPerAntena(OAIgraph_t  *graph, const int nb_ant, const sc
   }
 }
 
-static void gNBWaterFall(OAIgraph_t *graph, threads_t *context)
+static void gNBWaterFall(OAIgraph_t *graph, threads_t *context, scopeSample_t *timeDomain, scopeSample_t *freqDomain)
 {
   //use 1st antenna
-  genericWaterFall(graph, (scopeSample_t *)context->samplesRx[0], DFT, 10, "X axis:one frame in time");
+  genericWaterFall(graph, timeDomain, DFT, 10, "X axis:one frame in time");
 }
 
-static void gNBfreqWaterFall(OAIgraph_t *graph, threads_t *context)
-{
-  //use 1st antenna
-  genericWaterFall(graph, (scopeSample_t *)context->samplesRx[0],
-                   0, 0,
-                   "X axis:one frame in time");
-}
-
-
-static void spectrum(OAIgraph_t *graph, threads_t *context)
+static void spectrum(OAIgraph_t *graph, threads_t *context, scopeSample_t *timeDomain, scopeSample_t *freqDomain)
 {
   int len = context->dft_sz;
-  c16_t freqDomain[len] __attribute__((aligned(32)));
-  pthread_mutex_lock(&context->rxMutex);
-  dft(get_dft(len), (int16_t *)context->samplesRx[0], (int16_t *)freqDomain, 1);
-  pthread_mutex_unlock(&context->rxMutex);
-  float *valuesr, *valuesi, *time;
-  oai_xygraph_getbuff(graph, &time, &valuesr, len, 0);
-  const int ant = 0;
-  for (int i = 0; i < len; i++) {
-    valuesr[i] = SquaredNorm(freqDomain[(i + len / 2) % len]);
+  for (int ri = 0; ri < 2; ri++) {
+    float *values;
+    float *time;
+    oai_xygraph_getbuff(graph, &time, &values, len, ri);
+    for (int i = 0; i < len; i++) {
+      values[i] = ri ? freqDomain[(i + len / 2) % len].i : freqDomain[(i + len / 2) % len].r;
+    }
+    oai_xygraph(graph, time, values, len, ri, 1);
   }
-  oai_xygraph(graph, time, valuesr, len, 0, 0);
+}
+
+static void zoomIn(OAIgraph_t *graph, threads_t *context, scopeSample_t *timeDomain, scopeSample_t *freqDomain)
+{
+  static time_t t = 0;
+  time_t n = time(NULL);
+  if (n == t)
+    return;
+  t = n;
+  int len = context->dft_sz;
+  int detailLen = min(len, 30);
+  for (int ri = 0; ri < 2; ri++) {
+    float *values;
+    float *time;
+    oai_xygraph_getbuff(graph, &time, &values, detailLen, ri);
+    for (int i = 0; i < detailLen; i++)
+      values[i] = ri ? timeDomain[i].i : timeDomain[i].r;
+    oai_xygraph(graph, time, values, detailLen, ri, 1);
+  }
 }
 
 __attribute__((unused))
@@ -307,27 +318,18 @@ static void timeResponse(OAIgraph_t *graph, threads_t *context)
 #endif
 }
 
-static void puschIQ(OAIgraph_t *graph, threads_t *context)
+static void signalIQ(OAIgraph_t *graph, threads_t *context, scopeSample_t *timeDomain, scopeSample_t *FreqDomain)
 {
-#if 0
-  NR_DL_FRAME_PARMS *frame_parms=&phy_vars_gnb->frame_parms;
-  int sz=frame_parms->N_RB_UL*12*frame_parms->symbols_per_slot;
+  int len = context->dft_sz;
+  float *I, *Q;
+  oai_xygraph_getbuff(graph, &I, &Q, len, 0);
 
-  for (int ue=0; ue<nb_UEs; ue++) {
-    scopeSample_t *pusch_comp = (scopeSample_t *) phy_vars_gnb->pusch_vars[ue]->rxdataF_comp[0];
-    float *I, *Q;
-    oai_xygraph_getbuff(graph, &I, &Q, sz, ue);
-
-    if (pusch_comp) {
-      for (int k=0; k<sz; k++ ) {
-        I[k] = pusch_comp[k].r;
-        Q[k] = pusch_comp[k].i;
-      }
-
-      oai_xygraph(graph,I,Q,sz,ue,10);
-    }
+  for (int k = 0; k < len; k++) {
+    I[k] = FreqDomain[k].r;
+    Q[k] = FreqDomain[k].i;
   }
-#endif
+
+  oai_xygraph(graph, I, Q, DFT, 0, 10);
 }
 
 static OAI_phy_scope_t *createScopeCalibration(threads_t *context)
@@ -343,7 +345,7 @@ static OAI_phy_scope_t *createScopeCalibration(threads_t *context)
   int curY=0,x,y,w,h;
   OAIgraph_t *graph = fdui->graph;
   // Received signal
-  *graph++ = calibrationCommonGraph(gNBWaterFall, WATERFALL, 0, curY, 400, 100, "Received Signal (Time-Domain, one frame)", FL_RED);
+  *graph++ = calibrationCommonGraph(zoomIn, FL_NORMAL_XYPLOT, 0, curY, 400, 100, "Received Signal in time zoom", FL_RED);
 
   // Time-domain channel response
   // fdui->graph[1] = calibrationCommonGraph( timeResponse, FL_NORMAL_XYPLOT, 410, curY, 400, 100, "SRS Frequency Response (samples,
@@ -354,14 +356,13 @@ static OAI_phy_scope_t *createScopeCalibration(threads_t *context)
   curY += h + 20;
 
   // Frequency-domain channel response
-  *graph++ =
-      calibrationCommonGraph(gNBfreqWaterFall, WATERFALL, 0, curY, 800, 100, "Channel Frequency domain (RE, one frame)", FL_RED);
+  *graph++ = calibrationCommonGraph(gNBWaterFall, WATERFALL, 0, curY, 800, 100, "received signal in time", FL_RED);
   fl_get_object_bbox(fdui->graph[2].graph, &x, &y, &w, &h);
   curY+=h+20;
   // LLR of PUSCH
   //fdui->graph[3] = calibrationCommonGraph( puschLLR, FL_POINTS_XYPLOT, 0, curY, 500, 200, "PUSCH Log-Likelihood Ratios (LLR, mag)", FL_YELLOW );
   // I/Q PUSCH comp
-  *graph++ = calibrationCommonGraph(puschIQ, FL_POINTS_XYPLOT, 500, curY, 300, 200, "PUSCH I/Q of MF Output", FL_YELLOW);
+  *graph++ = calibrationCommonGraph(signalIQ, FL_POINTS_XYPLOT, 500, curY, 300, 200, "I/Q of frequency domain", FL_YELLOW);
   fl_get_object_bbox(fdui->graph[2].graph,&x, &y,&w, &h);
   curY+=h;
   //fl_get_object_bbox(fdui->graph[6].graph,&x, &y,&w, &h);
@@ -373,10 +374,19 @@ static OAI_phy_scope_t *createScopeCalibration(threads_t *context)
 }
 
 void calibrationScope(OAI_phy_scope_t  *form) {
-  int i=0;
+  int len = form->context->dft_sz;
+  if (!form->freqDomain)
+    form->freqDomain = malloc16(len * sizeof(*form->freqDomain));
+  if (!form->timeDomain)
+    form->timeDomain = malloc16(len * sizeof(*form->timeDomain));
+  pthread_mutex_lock(&form->context->rxMutex);
+  memcpy(form->timeDomain, form->context->samplesRx[0], len * sizeof(*form->timeDomain));
+  pthread_mutex_unlock(&form->context->rxMutex);
+  dft(get_dft(len), (int16_t *)form->timeDomain, (int16_t *)form->freqDomain, 1);
 
+  int i = 0;
   while (form->graph[i].graph) {
-    form->graph[i].funct(form->graph+i, form->context);
+    form->graph[i].funct(form->graph + i, form->context, form->timeDomain, form->freqDomain);
     i++;
   }
 

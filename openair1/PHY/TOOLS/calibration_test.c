@@ -19,6 +19,7 @@ uint32_t target_dl_mcs = 9;
 uint64_t dlsch_slot_bitmap = (1<<1);
 uint64_t ulsch_slot_bitmap = (1<<8);
 uint32_t target_ul_bw = 50;
+
 uint32_t target_dl_bw = 50;
 uint32_t target_dl_Nl;
 uint32_t target_ul_Nl;
@@ -30,7 +31,7 @@ void nfapi_setmode(nfapi_mode_t nfapi_mode) {}
 void set_taus_seed(unsigned int seed_init){};
 
 // configmodule_interface_t *uniqCfg = NULL;
-const int tx_ahead = DFT * 5;
+const int tx_ahead = DFT * 10;
 openair0_timestamp rx_timestamp = 0;
 openair0_timestamp tx_timestamp = 0;
 
@@ -40,7 +41,7 @@ void *write_thread(void *arg)
   c16_t **samplesTx = params.samplesTx;
   uint64_t ts = 0;
   for (int i = 0; i < params.dft_sz; i++) {
-    #if 0
+#if 1
     // Better to select a frequency having an integer division with the sampling rate to avoid having DFT leakage later on
     //  .r = cos and .i = sin -> having a positive spectrum
     //  For negative spectrum -> .r = sin and .i = cos
@@ -51,7 +52,7 @@ void *write_thread(void *arg)
     samplesTx[0][i].r = (samplesTx[0][i].r) * (0.54 - 0.46 * cos(2 * M_PI * 30720 / 122880));
     samplesTx[0][i].i = (samplesTx[0][i].i) * (0.54 - 0.46 * cos(2 * M_PI * 30720 / 122880));
     #endif
-    samplesTx[0][i]=(c16_t){i,-params.dft_sz+i};
+    // samplesTx[0][i]=(c16_t){i,-params.dft_sz+i};
     ts++;
   }
   double avg = 0;
@@ -152,10 +153,10 @@ int main(int argc, char **argv) {
   int lat=2; // micro second
   assert(sizeof(lat)==write(h,&lat,sizeof(lat)));
 
-  int sampling_rate = 30.72e6;
+  int sampling_rate = 30.72e6 * 4;
 
   int antennas = 1;
-  uint64_t freq = 2420.0e6;
+  uint64_t freq = 3750LLU * 1000 * 1000;
   int rxGain = 90;
   int txGain = 0;
   int filterBand = 40e6;
@@ -226,7 +227,7 @@ int main(int argc, char **argv) {
   rfdevice.trx_start_func(&rfdevice);
 
   pthread_t w_thread;
-  threadCreate(&w_thread, write_thread, &params, "write_thr", -1, OAI_PRIORITY_RT);
+  threadCreate(&w_thread, write_thread, &params, "write_thr", 2, OAI_PRIORITY_RT);
   pthread_t r_thread;
   threadCreate(&r_thread, read_thread, &params, "read_thr", 2, OAI_PRIORITY_RT);
   (void)pthread_join(w_thread, NULL);
