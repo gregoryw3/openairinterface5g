@@ -297,6 +297,7 @@ void nr_ul_preprocessor_phytest(gNB_MAC_INST *nr_mac, post_process_pusch_t *pp_p
       // PID of a HARQ process awaiting retransmission, or -1 for "any new"
       .ul_harq_pid = sched_ctrl->retrans_ul_harq.head,
       .nrOfLayers = target_ul_Nl,
+      .aperiodic_srs = false,
       // tpmi in post-process
       .time_domain_allocation = tda,
       .tda_info = tda_info,
