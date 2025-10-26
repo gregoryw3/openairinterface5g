@@ -244,10 +244,10 @@ void nr_scan_ssb(void *arg)
     /* time samples in buffer rxdata are used as input of FFT -> FFT results are stored in the frequency buffer rxdataF */
     /* rxdataF stores SS/PBCH from beginning of buffers in the same symbol order as in time domain */
 
-    const uint32_t rxdataF_sz = fp->samples_per_slot_wCP;
+    const uint32_t rxdataF_sz = ceil_mod(fp->samples_per_slot_wCP, 16);
     __attribute__((aligned(32))) c16_t rxdataF[fp->nb_antennas_rx][rxdataF_sz];
     for (int i = 0; i < NR_N_SYMBOLS_SSB; i++)
-      nr_slot_fep(NULL, fp, 0, i, rxdataF, link_type_dl, frame_id * fp->samples_per_frame + ssbInfo->ssbOffset, (c16_t **)rxdata);
+      nr_slot_fep(NULL, fp, 0, i, rxdataF, link_type_dl, frame_id * fp->samples_per_frame + ssbInfo->ssbOffset, rxdata);
 
     int freq_offset_sss = 0;
     int32_t metric_tdd_ncp = 0;
