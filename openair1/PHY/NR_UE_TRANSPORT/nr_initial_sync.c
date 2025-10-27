@@ -251,7 +251,6 @@ void nr_scan_ssb(void *arg)
 
     int freq_offset_sss = 0;
     int32_t metric_tdd_ncp = 0;
-    uint8_t phase_tdd_ncp;
     ssbInfo->syncRes.cell_detected = rx_sss_nr(fp,
                                                nid2,
                                                ssbInfo->targetNidCell,
@@ -259,16 +258,14 @@ void nr_scan_ssb(void *arg)
                                                ssbInfo->gscnInfo.ssbFirstSC,
                                                &ssbInfo->nidCell,
                                                &metric_tdd_ncp,
-                                               &phase_tdd_ncp,
                                                &freq_offset_sss,
                                                rxdataF);
 #ifdef DEBUG_INITIAL_SYNCH
     LOG_I(PHY,
-          "TDD Normal prefix: sss detection result; %d, CellId %d metric %d, phase %d, measured offset %d\n",
+          "TDD Normal prefix: sss detection result; %d, CellId %d metric %d, measured offset %d\n",
           ssbInfo->syncRes.cell_detected,
           ssbInfo->nidCell,
           metric_tdd_ncp,
-          phase_tdd_ncp,
           ssbInfo->syncRes.rx_offset);
 #endif
     ssbInfo->freqOffset += freq_offset_pss + freq_offset_sss;

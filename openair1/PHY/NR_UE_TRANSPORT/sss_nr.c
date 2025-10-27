@@ -214,7 +214,6 @@ bool rx_sss_nr(const NR_DL_FRAME_PARMS *frame_parms,
                int ssb_start_subcarrier,
                int *Nid_cell,
                int32_t *tot_metric,
-               uint8_t *phase_max,
                int *freq_offset_sss,
                c16_t rxdataF[][frame_parms->samples_per_slot_wCP])
 {
@@ -255,30 +254,26 @@ bool rx_sss_nr(const NR_DL_FRAME_PARMS *frame_parms,
   }
 
   for (int n1 = Nid1_start; n1 < Nid1_end; n1++) { // all possible Nid1 values
-    for (int phase = 0; phase < sizeofArray(phase_nr); phase++) { // phase offset between PSS and SSS
-      int64_t metric = 0;
-      int16_t *d = d_sss[Nid2][n1];
-      // This is the inner product using one particular value of each unknown parameter
-      for (int i = 0; i < LENGTH_SSS_NR; i++) {
-        metric += d[i] * (phase_nr[phase].r * sss[i].r - phase_nr[phase].i * sss[i].i);
-      }
-      metric >>= SCALING_METRIC_SSS_NR;
-      // if the current metric is better than the last save it
-      if (metric > *tot_metric) {
-        *tot_metric = metric;
-        *Nid_cell = Nid2 + (3 * n1);
-        *phase_max = phase;
+    int64_t metric = 0;
+    int16_t *d = d_sss[Nid2][n1];
+    // This is the inner product using one particular value of each unknown parameter
+    for (int i = 0; i < LENGTH_SSS_NR; i++) {
+      metric += d[i] * sss[i].r;
+    }
+    // if the current metric is better than the last save it
+    if (metric > *tot_metric) {
+      *tot_metric = metric;
+      *Nid_cell = Nid2 + (3 * n1);
 
 #ifdef DEBUG_SSS_NR
-        LOG_D(PHY,
-              "(phase,Nid1) (%d,%d), metric_phase %d tot_metric %d, phase_max %d \n",
-              phase,
-              n1,
-              metric,
-              *tot_metric,
-              *phase_max);
+      LOG_D(PHY,
+            "(phase,Nid1) (%d,%d), metric_phase %d tot_metric %d, phase_max %d \n",
+            phase,
+            n1,
+            metric,
+            *tot_metric,
+            *phase_max);
 #endif
-      }
     }
   }
 
@@ -293,7 +288,7 @@ bool rx_sss_nr(const NR_DL_FRAME_PARMS *frame_parms,
   }
 
   int Nid1 = GET_NID1(*Nid_cell);
-  LOG_D(PHY,"Nid2 %d Nid1 %d tot_metric %d, phase_max %d \n", Nid2, Nid1, *tot_metric, *phase_max);
+  LOG_D(PHY,"Nid2 %d Nid1 %d tot_metric %d\n", Nid2, Nid1, *tot_metric);
   int16_t *d = d_sss[Nid2][Nid1];
   c32_t sig_sum = {};
   for (int i = 0; i < LENGTH_SSS_NR; i++) {

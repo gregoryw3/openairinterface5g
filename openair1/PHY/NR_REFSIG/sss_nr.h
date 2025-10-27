@@ -94,7 +94,6 @@ bool rx_sss_nr(const NR_DL_FRAME_PARMS *frame_parms,
                int ssb_start_subcarrier,
                int *Nid_cell,
                int32_t *tot_metric,
-               uint8_t *phase_max,
                int *freq_offset_sss,
                c16_t rxdataF[][frame_parms->samples_per_slot_wCP]);
 #endif /* SSS_NR_H */
