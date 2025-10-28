@@ -39,6 +39,7 @@
 #include "NR_CG-ConfigInfo.h"
 #include "NR_RRCReconfiguration.h"
 #include "RRC/NR/MESSAGES/asn1_msg.h"
+#include "f1ap_messages_types.h"
 
 #define SRB1 1
 #define SRB2 2
@@ -128,5 +129,11 @@ NR_SRB_ToAddModList_t *createSRBlist(gNB_RRC_UE_t *ue, uint8_t reestablish);
 NR_DRB_ToAddModList_t *createDRBlist(gNB_RRC_UE_t *ue, bool reestablish, bool do_integrity, bool do_ciphering);
 void activate_srb(gNB_RRC_UE_t *UE, int srb_id);
 void e1_notify_pdcp_status(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const ngap_drb_status_t *drb_status);
+
+/** @brief Prepare a complete F1AP UE Context Setup Request with SRBs/DRBs and Meas configs */
+f1ap_ue_context_setup_req_t rrc_fill_f1_ue_context_setup(gNB_RRC_INST *rrc,
+                                                         gNB_RRC_UE_t *ue,
+                                                         const nr_rrc_du_container_t *du,
+                                                         const uint32_t *gNB_DU_ue_id);
 
 #endif
