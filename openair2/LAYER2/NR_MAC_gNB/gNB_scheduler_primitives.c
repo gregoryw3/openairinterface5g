@@ -3713,6 +3713,9 @@ void beam_selection_procedures(gNB_MAC_INST *mac, NR_UE_info_t *UE)
   UE->UE_beam_index = new_bf_index;
   // Trigger RRCReconfiguration
   nr_mac_trigger_reconfiguration(mac, UE, -1, true);
+  // we configure the UE using common search space with DCIX0 while waiting for a reconfiguration
+  NR_ServingCellConfigCommon_t *scc = mac->common_channels[0].ServingCellConfigCommon;
+  configure_UE_BWP(mac, scc, UE, false, NR_SearchSpace__searchSpaceType_PR_common, -1, -1);
 }
 
 void send_initial_ul_rrc_message(int rnti, const uint8_t *sdu, sdu_size_t sdu_len, void *data)
