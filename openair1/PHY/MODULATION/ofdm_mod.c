@@ -326,4 +326,31 @@ void apply_nr_rotation_TX(const NR_DL_FRAME_PARMS *fp,
     }
   }
 }
-                       
+
+void nr_tx_rotation_and_ofdm_mod(c16_t **txF,
+                                 c16_t **txdata,
+                                 const NR_DL_FRAME_PARMS *fp,
+                                 int nb_antennas,
+                                 int slot,
+                                 int slot_offset,
+                                 enum nr_Link linktype,
+                                 bool was_symbol_used[NR_NUMBER_OF_SYMBOLS_PER_SLOT])
+{
+  for (int aa = 0; aa < nb_antennas; aa++) {
+    apply_nr_rotation_TX(fp, &txF[aa][0], fp->symbol_rotation[linktype], slot, fp->N_RB_UL, 0, fp->symbols_per_slot);
+    if (fp->Ncp == 1) {
+      for (uint8_t symbol = 0; symbol < fp->symbols_per_slot; symbol++) {
+        if (was_symbol_used[symbol] == true) {
+          PHY_ofdm_mod((int *)&txF[aa][0],
+                       (int *)&txdata[aa][slot_offset + (fp->ofdm_symbol_size + fp->nb_prefix_samples) * symbol],
+                       fp->ofdm_symbol_size,
+                       1,
+                       fp->nb_prefix_samples,
+                       CYCLIC_PREFIX);
+        }
+      }
+    } else {
+      nr_normal_prefix_mod(&txF[aa][0], &txdata[aa][slot_offset], fp->symbols_per_slot, fp, slot, was_symbol_used);
+    }
+  }
+}
