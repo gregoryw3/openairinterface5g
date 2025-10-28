@@ -801,6 +801,8 @@ typedef struct NR_UE_info {
   bool is_redcap;
   bool await_reconfig;
   NR_RA_t *ra;
+  // BWP ID to be used locally in case of switching
+  NR_BWP_Id_t local_bwp_id;
 } NR_UE_info_t;
 
 typedef struct {
