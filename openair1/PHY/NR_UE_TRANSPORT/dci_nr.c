@@ -638,7 +638,7 @@ static void nr_dci_decoding_procedure(PHY_VARS_NR_UE *ue,
         dci_ind->number_of_dcis++;
         break;    // If DCI is found, no need to check for remaining DCI lengths
       } else {
-        LOG_D(NR_PHY_DCI,
+        LOG_W(NR_PHY_DCI,
               "(%i.%i) Decoded crc %x does not match rnti %x for DCI format %d\n",
               proc->frame_rx,
               proc->nr_slot_rx,
