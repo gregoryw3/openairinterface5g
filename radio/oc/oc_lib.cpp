@@ -123,6 +123,7 @@ typedef struct {
   int wait_for_first_pps;
   int use_gps;
   openair0_timestamp rx_timestamp;
+  openair0_timestamp rx_ts_interface;
   openair0_timestamp tx_ts;
   c16_t **tx_block;
   size_t tx_block_sz;
@@ -257,6 +258,7 @@ static int oc_write(openair0_device *device, openair0_timestamp timestamp, void 
     LOG_D(HW, "gap of %ld\n", gap);
 
   int wr_sz = nsamps;
+  LOG_E(HW, "ask to write %d\n", wr_sz);
   while (wr_sz) {
     int tmp = std::min(wr_sz, WRITE_BLOCK_NB_SAMPLES);
     int sz = write_block(s, ((c16_t *)buff[0]) + nsamps - wr_sz, tmp);
@@ -269,40 +271,41 @@ static int oc_write(openair0_device *device, openair0_timestamp timestamp, void 
 }
 
 static void initial_block_align (oc_state_t *s) {
-  printf("Synchronizing rx\n");
+  LOG_I(HW, "Synchronizing rx\n");
   __attribute__ ((aligned(32))) uint32_t b[READ_BLOCK_NB_SAMPLES + PKT_OVERHEAD_NB_SAMPLES];
   int idx = 0;
   int old = 0;
   uint64_t bytes = 0;
   //while (1) {
   ssize_t ret = read(s->fd_read, b, sizeof(b));
-    if (ret != sizeof(b)) {
-      printf("Error reading %ld bytes: %ld\n",sizeof(b), ret);
-      usleep(10000);
-      return;
+  if (ret != sizeof(b)) {
+    LOG_E(HW, "Error reading %ld bytes: %ld\n", sizeof(b), ret);
+    usleep(10000);
+    return;
+  }
+  int i;
+  headerRx_t *rx = NULL;
+  for (i = 0; i < READ_BLOCK_NB_SAMPLES + PKT_HEADER_NB_SAMPLES; i++)
+    if (b[i] == (magic_rx & UINT32_MAX) && b[i + 1] == ((magic_rx >> 32) & UINT32_MAX)) {
+      LOG_D(HW,
+            "found first magic at %d (inblock: %d), dist: %d, bytes %lu\n",
+            idx * (READ_BLOCK_NB_SAMPLES + PKT_OVERHEAD_NB_SAMPLES) + i,
+            i,
+            idx * (READ_BLOCK_NB_SAMPLES + PKT_OVERHEAD_NB_SAMPLES) + i - old,
+            bytes);
+      rx = (headerRx_t *)(b + i);
+      dumpHD("first header:", *rx);
+      break;
     }
-    int i;
-    headerRx_t *rx = NULL;
-    for (i = 0; i < READ_BLOCK_NB_SAMPLES + PKT_HEADER_NB_SAMPLES; i++)
-      if (b[i] == (magic_rx&UINT32_MAX) && b[i + 1] == ((magic_rx>>32)&UINT32_MAX)) {
-	printf("found first magic at %d (inblock: %d), dist: %d, bytes %lu\n",
-	       idx * (READ_BLOCK_NB_SAMPLES+ PKT_OVERHEAD_NB_SAMPLES) + i,
-	       i,
-	       idx * (READ_BLOCK_NB_SAMPLES + PKT_OVERHEAD_NB_SAMPLES) + i - old,
-	       bytes);
-  rx = (headerRx_t *)(b + i);
-  dumpHD("first header:", *rx);
-	break;
-      }
-    if (i == (READ_BLOCK_NB_SAMPLES + PKT_HEADER_NB_SAMPLES)) {
-      printf("%%error magic not found\n");
-      return;
-    }
-    ret = read(s->fd_read, b, i * sizeof(*b));
-    s->seqNum = rx->packetSeqNum + 1;
-    s->rx_timestamp = (int64_t)rx->timestamp + rx->packetSz;
-    s->rx_count = 1;
-    //}
+  if (i == (READ_BLOCK_NB_SAMPLES + PKT_HEADER_NB_SAMPLES)) {
+    LOG_E(HW, "%%error magic not found\n");
+    return;
+  }
+  ret = read(s->fd_read, b, i * sizeof(*b));
+  s->seqNum = rx->packetSeqNum + 1;
+  s->rx_timestamp = (int64_t)rx->timestamp + rx->packetSz;
+  s->rx_ts_interface = rx->timestamp;
+  s->rx_count = 1;
 }
 
 static bool get_blocks(oc_state_t *s) {
@@ -314,7 +317,7 @@ static bool get_blocks(oc_state_t *s) {
   packet_t* p= s->current_rx_packet;
   ssize_t ret = read(s->fd_read, p, readSz);
   if (ret != readSz || p[0].h.control != magic_rx) {
-    printf((char *)"Error reading header asked for %d bytes, got %ld, magic: %lx\n", readSz, ret,  p[0].h.control);
+    LOG_E(HW, "Error reading header asked for %d bytes, got %ld, magic: %lx\n", readSz, ret, p[0].h.control);
     dumpHD("lost good header:", p[0].h);
     // abort();
     s->rx_count = -1;
@@ -334,13 +337,14 @@ static bool get_blocks(oc_state_t *s) {
 
   for (int i = 0; i <s->nb_blocks_per_read ; i++) {
     if (s->rx_timestamp != (int64_t)p[i].h.timestamp)
-      printf("expected ts: %lu got %lu, diff %ld, seq num %d, atomicPacket %d, timerOverflow %d\n",
-	     s->rx_timestamp,
-	     p[i].h.timestamp,
-	     (int64_t)p[i].h.timestamp - s->rx_timestamp,
-	     s->seqNum,
-	     (~p[i].f.atomicPacket &0x01),
-	     p[i].f.timerOverflow);
+      LOG_W(HW,
+            "expected ts: %lu got %lu, diff %ld, seq num %d, atomicPacket %d, timerOverflow %d\n",
+            s->rx_timestamp,
+            p[i].h.timestamp,
+            (int64_t)p[i].h.timestamp - s->rx_timestamp,
+            s->seqNum,
+            (~p[i].f.atomicPacket & 0x01),
+            p[i].f.timerOverflow);
     s->rx_timestamp=p[i].h.timestamp + READ_BLOCK_NB_SAMPLES;
     /*
     if (llabs((int64_t)s->lastPpsOffset - (int64_t)p[i].h.ppsOffset) > 12)
@@ -385,15 +389,13 @@ static bool get_blocks(oc_state_t *s) {
     }
     s->seqNum++;
   }
-  s->remain_samples= sizeof(s->current_rx_packet->b) * s->nb_blocks_per_read / sizeof(*s->current_rx_packet->b);
-  //printf("got %d samples\n",  s->remain_samples);
+  s->remain_samples = sizeof(s->current_rx_packet->b) * s->nb_blocks_per_read / sizeof(*s->current_rx_packet->b);
   return true;
 }
 
 static int oc_read(openair0_device *device, openair0_timestamp *ptimestamp, void **buff, int nsamps, int cc)
 {
   oc_state_t *s = (oc_state_t *)device->priv;
-
   if (s->rx_count == -1)
     initial_block_align(s);
   if (s->rx_count == -1)
@@ -413,14 +415,13 @@ static int oc_read(openair0_device *device, openair0_timestamp *ptimestamp, void
       int toCopy=std::min(remaing_samples_in_block,remain_to_get );
       memcpy(output[0]+nsamps-remain_to_get,p[bloc].b+nb_consumed_samples_in_block,toCopy*sizeof(*p->b));
       s->remain_samples-=toCopy;
-      remain_to_get -=toCopy;
-      *ptimestamp = s->rx_timestamp;
+      remain_to_get -= toCopy;
     }
     if(  remain_to_get > 0 ) {
       static uint64_t a;
       uint64_t n=rdtsc_oai();
-      if (n-a > 4200*100)
-	printf("blocked for %ld\n", (n-a)/4200);
+      if (n - a > 4200 * 200)
+        printf("blocked for %ld\n", (n - a) / 4200);
       a=n;
       if (!get_blocks(s)) {
 	printf("getblocks returned bad\n");
@@ -432,16 +433,19 @@ static int oc_read(openair0_device *device, openair0_timestamp *ptimestamp, void
       a=b;
     }
   }
+  *ptimestamp = s->rx_ts_interface;
+  s->rx_ts_interface += nsamps;
   return nsamps;
 }
 
 static int oc_set_freq(openair0_device *device, openair0_config_t *openair0_cfg)
 {
   // oc_state_t *s = (oc_state_t *)device->priv;
-  printf("Setting TX Freq %f, RX Freq %f, tune_offset: %f\n",
-         openair0_cfg[0].tx_freq[0],
-         openair0_cfg[0].rx_freq[0],
-         openair0_cfg[0].tune_offset);
+  LOG_I(HW,
+        "Setting TX Freq %f, RX Freq %f, tune_offset: %f\n",
+        openair0_cfg[0].tx_freq[0],
+        openair0_cfg[0].rx_freq[0],
+        openair0_cfg[0].tune_offset);
   return 0;
 }
 

@@ -106,7 +106,7 @@ static OAIgraph_t calibrationCommonGraph(
     const char *label,
     FL_COLOR pointColor)
 {
-  OAIgraph_t graph;
+  OAIgraph_t graph = {};
   commonGraph(&graph, type, x, y, w, h, label, pointColor);
   graph.funct=funct;
   return graph;
@@ -419,5 +419,5 @@ void CalibrationInitScope(threads_t *p)
   // calibData_t *tmp = malloc_or_fail(sizeof(*tmp));
   // tmp->samplesRx=samplesRx;
   // tmp->rfdevice=rfdevice;
-  threadCreate(&forms_thread, scopeThread, (void *)p, "scope", -1, OAI_PRIORITY_RT_LOW);
+  threadCreate(&forms_thread, scopeThread, (void *)p, "scope", 7, OAI_PRIORITY_RT_LOW);
 }
