@@ -1811,7 +1811,7 @@ void nr_rrc_mac_config_req_reset(module_id_t module_id, NR_UE_MAC_reset_cause_t 
       LOG_A(NR_MAC, "Received detach indication\n");
       reset_ra(mac, true);
       reset_mac_inst(mac);
-      nr_ue_reset_sync_state(mac);
+      nr_ue_reset_sync_state(mac, false);
       release_mac_configuration(mac, cause);
       mac->state = UE_DETACHING;
       break;
@@ -1828,7 +1828,7 @@ void nr_rrc_mac_config_req_reset(module_id_t module_id, NR_UE_MAC_reset_cause_t 
     case RE_ESTABLISHMENT:
       reset_mac_inst(mac);
       nr_ue_mac_default_configs(mac);
-      nr_ue_reset_sync_state(mac);
+      nr_ue_reset_sync_state(mac, true);
       release_mac_configuration(mac, cause);
       // suspend all RBs except SRB0
       for (int j = 0; j < mac->lc_ordered_list.count; j++) {
@@ -1987,7 +1987,7 @@ static void handle_reconfiguration_with_sync(NR_UE_MAC_INST_t *mac, int cc_idP, 
       is_cfra = true;
     if (rach_ConfigDedicated->ext1 && rach_ConfigDedicated->ext1->cfra_TwoStep_r16)
       is_cfra = true;
-    UPDATE_IE(ra->rach_ConfigDedicated, rach_ConfigDedicated, NR_RACH_ConfigDedicated_t);
+    UPDATE_IE(ra->rach_ConfigDedicated, reconfWithSync->rach_ConfigDedicated->choice.uplink, NR_RACH_ConfigDedicated_t);
   }
 
   // in case of CBRA and reconfiguration with sync (handover)
