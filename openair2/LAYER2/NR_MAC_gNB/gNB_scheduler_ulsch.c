@@ -995,7 +995,7 @@ static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
         UE_scheduling_control->tpc0 = nr_get_tpc(target_snrx10, 30, (int) norm_snrx10);
         write_snr(norm_snrx10, UE_scheduling_control->pusch_snrx10);
         LOG_I(NR_MAC,
-              "[UE %04x] %4d.%2d. PUSCH rssi %4d snrx10 %d phrx_tx_power %3d (mcs %d, nb_rb %2d) snrx10norm %d (target %2d) PHR %d => TPC %d and TA %d\n",
+              "[UE %04x] %4d.%2d. PUSCH rssi %4d snrx10 %.0f phrx_tx_power %3d (mcs %d, nb_rb %2d) snrx10norm %d (target %2d) PHR %d => TPC %d and TA %d\n",
               UE->rnti,
               frameP,
               slotP,
