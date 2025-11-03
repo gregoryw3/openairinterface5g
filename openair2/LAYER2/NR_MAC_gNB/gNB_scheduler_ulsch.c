@@ -822,7 +822,7 @@ static void nr_rx_ra_sdu(const module_id_t mod_id,
     NR_UE_ul_harq_t *harq = &UE_scheduling_control->ul_harq_processes[harq_pid];
     DevAssert(harq->sched_pusch.phr_txpower_calc == 0);
     UE_scheduling_control->pusch_snrx10 = ul_cqi * 5 - 640 - harq->sched_pusch.phr_txpower_calc * 10;
-    UE_scheduling_control->tpc0 = nr_get_tpc(target_snrx10, 30, UE_scheduling_control->pusch_snrx10);
+    UE_scheduling_control->tpc0 = nr_get_tpc(target_snrx10, 30, (int) UE_scheduling_control->pusch_snrx10);
   }
   if (timing_advance != 0xffff)
     UE_scheduling_control->ta_update = timing_advance;
@@ -918,7 +918,7 @@ static void nr_rx_ra_sdu(const module_id_t mod_id,
   }
 }
 
-static void write_snr(const int snrx10)
+static void write_snr(const int snrx10, float avg)
 {
   static FILE *f = NULL;
   if (!f) {
@@ -933,9 +933,9 @@ static void write_snr(const int snrx10)
   struct tm *ret = gmtime_r(&t.tv_sec, &utc_time);
   DevAssert(ret != NULL);
 
-  fprintf(f, "%02d:%02d:%02d.%06lu\t%d\n",
+  fprintf(f, "%02d:%02d:%02d.%06lu\t%d\t%.1f\n",
           utc_time.tm_hour, utc_time.tm_min, utc_time.tm_sec, t.tv_nsec / 1000,
-          snrx10);
+          snrx10, avg);
 }
 
 static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
@@ -991,16 +991,16 @@ static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
       if (ul_cqi != 0xff) {
         int pusch_snrx10 = ul_cqi * 5 - 640;
         int norm_snrx10 = pusch_snrx10 - txpower_calc * 10;
-        UE_scheduling_control->pusch_snrx10 = norm_snrx10;
-        UE_scheduling_control->tpc0 = nr_get_tpc(target_snrx10, 30, norm_snrx10);
-        write_snr(norm_snrx10);
+        UE_scheduling_control->pusch_snrx10 = 0.5 * UE_scheduling_control->pusch_snrx10 + 0.5 * (float) norm_snrx10;
+        UE_scheduling_control->tpc0 = nr_get_tpc(target_snrx10, 30, (int) norm_snrx10);
+        write_snr(norm_snrx10, UE_scheduling_control->pusch_snrx10);
         LOG_I(NR_MAC,
-              "[UE %04x] %4d.%2d. PUSCH rssi %4d snrx10 %3d phrx_tx_power %3d (mcs %d, nb_rb %2d) snrx10norm %4d (target %2d) PHR %d => TPC %d and TA %d\n",
+              "[UE %04x] %4d.%2d. PUSCH rssi %4d snrx10 %d phrx_tx_power %3d (mcs %d, nb_rb %2d) snrx10norm %d (target %2d) PHR %d => TPC %d and TA %d\n",
               UE->rnti,
               frameP,
               slotP,
               UE_scheduling_control->raw_rssi,
-	      pusch_snrx10,
+	      UE_scheduling_control->pusch_snrx10,
               txpower_calc,
               UE_scheduling_control->ul_harq_processes[harq_pid].sched_pusch.mcs,
               UE_scheduling_control->ul_harq_processes[harq_pid].sched_pusch.rbSize,

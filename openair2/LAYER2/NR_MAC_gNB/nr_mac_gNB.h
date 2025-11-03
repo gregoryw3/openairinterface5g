@@ -660,7 +660,7 @@ typedef struct {
   uint8_t tpc0;
   uint8_t tpc1;
   int raw_rssi;
-  int pusch_snrx10;
+  float pusch_snrx10;
   int pucch_snrx10;
   uint16_t ul_rssi;
   int pusch_consecutive_dtx_cnt;
@@ -730,7 +730,7 @@ typedef struct NR_mac_stats {
   int cumul_sinrx10;
   uint8_t num_sinr_meas;
   char srs_stats[50]; // Statistics may differ depending on SRS usage
-  int pusch_snrx10;
+  float pusch_snrx10;
   int deltaMCS;
   int NPRB;
 } NR_mac_stats_t;
