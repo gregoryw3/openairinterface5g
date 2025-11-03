@@ -775,8 +775,10 @@ static void nr_rx_ra_sdu(const module_id_t mod_id,
     if((frame!=ra->Msg3_frame) || (slot!=ra->Msg3_slot))
       return;
 
-    if (ul_cqi != 0xff)
-      ra->msg3_TPC = nr_get_tpc(target_snrx10, ul_cqi, 30, 0);
+    if (ul_cqi != 0xff) {
+      int snr_x10 = ul_cqi * 5 - 640;
+      ra->msg3_TPC = nr_get_tpc(target_snrx10, 30, snr_x10);
+    }
 
     handle_msg3_failed_rx(mac, ra, rnti, mac->ul_bler.harq_round_max);
     return;
@@ -819,8 +821,8 @@ static void nr_rx_ra_sdu(const module_id_t mod_id,
   if (ul_cqi != 0xff) {
     NR_UE_ul_harq_t *harq = &UE_scheduling_control->ul_harq_processes[harq_pid];
     DevAssert(harq->sched_pusch.phr_txpower_calc == 0);
-    UE_scheduling_control->tpc0 = nr_get_tpc(target_snrx10, ul_cqi, 30, harq->sched_pusch.phr_txpower_calc);
     UE_scheduling_control->pusch_snrx10 = ul_cqi * 5 - 640 - harq->sched_pusch.phr_txpower_calc * 10;
+    UE_scheduling_control->tpc0 = nr_get_tpc(target_snrx10, 30, UE_scheduling_control->pusch_snrx10);
   }
   if (timing_advance != 0xffff)
     UE_scheduling_control->ta_update = timing_advance;
@@ -986,21 +988,12 @@ static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
       int txpower_calc = UE_scheduling_control->ul_harq_processes[harq_pid].sched_pusch.phr_txpower_calc;
       UE->mac_stats.deltaMCS = txpower_calc;
       UE->mac_stats.NPRB = UE_scheduling_control->ul_harq_processes[harq_pid].sched_pusch.rbSize;
-      if (ul_cqi != 0xff)
-        UE_scheduling_control->tpc0 = nr_get_tpc(target_snrx10, ul_cqi, 30, txpower_calc);
-      if (UE_scheduling_control->ph < 0 && UE_scheduling_control->tpc0 > 1)
-        UE_scheduling_control->tpc0 = 1;
-
-      UE_scheduling_control->tpc0 = nr_limit_tpc(UE_scheduling_control->tpc0, rssi, rssi_threshold);
-
-      if (timing_advance != 0xffff)
-        UE_scheduling_control->ta_update = timing_advance;
-      UE_scheduling_control->raw_rssi = rssi;
-      int pusch_snrx10 = ul_cqi * 5 - 640;
-      int norm_snrx10 = pusch_snrx10 - txpower_calc * 10;
-      UE_scheduling_control->pusch_snrx10 = norm_snrx10;
-      write_snr(norm_snrx10);
-      if (true)
+      if (ul_cqi != 0xff) {
+        int pusch_snrx10 = ul_cqi * 5 - 640;
+        int norm_snrx10 = pusch_snrx10 - txpower_calc * 10;
+        UE_scheduling_control->pusch_snrx10 = norm_snrx10;
+        UE_scheduling_control->tpc0 = nr_get_tpc(target_snrx10, 30, norm_snrx10);
+        write_snr(norm_snrx10);
         LOG_I(NR_MAC,
               "[UE %04x] %4d.%2d. PUSCH rssi %4d snrx10 %3d phrx_tx_power %3d (mcs %d, nb_rb %2d) snrx10norm %4d (target %2d) PHR %d => TPC %d and TA %d\n",
               UE->rnti,
@@ -1016,6 +1009,17 @@ static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
               UE_scheduling_control->ph,
               UE_scheduling_control->tpc0,
               UE_scheduling_control->ta_update);
+      } else {
+        LOG_W(NR_MAC, "ul_cqi 0xff, rssi %d\n", rssi);
+      }
+      if (UE_scheduling_control->ph < 0 && UE_scheduling_control->tpc0 > 1)
+        UE_scheduling_control->tpc0 = 1;
+
+      UE_scheduling_control->tpc0 = nr_limit_tpc(UE_scheduling_control->tpc0, rssi, rssi_threshold);
+
+      if (timing_advance != 0xffff)
+        UE_scheduling_control->ta_update = timing_advance;
+      UE_scheduling_control->raw_rssi = rssi;
 
       NR_UE_ul_harq_t *cur_harq = &UE_scheduling_control->ul_harq_processes[harq_pid];
       if (cur_harq->round == 0)
