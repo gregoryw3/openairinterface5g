@@ -916,6 +916,26 @@ static void nr_rx_ra_sdu(const module_id_t mod_id,
   }
 }
 
+static void write_snr(const int snrx10)
+{
+  static FILE *f = NULL;
+  if (!f) {
+    f = fopen("snr.csv", "w");
+    AssertFatal(f, "could not open file: %d, %s\n", errno, strerror(errno));
+  }
+
+  struct timespec t;
+  int rc = clock_gettime(CLOCK_REALTIME, &t);
+  DevAssert(rc != -1);
+  struct tm utc_time;
+  struct tm *ret = gmtime_r(&t.tv_sec, &utc_time);
+  DevAssert(ret != NULL);
+
+  fprintf(f, "%02d:%02d:%02d.%06lu\t%d\n",
+          utc_time.tm_hour, utc_time.tm_min, utc_time.tm_sec, t.tv_nsec / 1000,
+          snrx10);
+}
+
 static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
                        const int CC_idP,
                        const frame_t frameP,
@@ -977,7 +997,9 @@ static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
         UE_scheduling_control->ta_update = timing_advance;
       UE_scheduling_control->raw_rssi = rssi;
       int pusch_snrx10 = ul_cqi * 5 - 640;
-      UE_scheduling_control->pusch_snrx10 = pusch_snrx10 - (txpower_calc * 10);
+      int norm_snrx10 = pusch_snrx10 - txpower_calc * 10;
+      UE_scheduling_control->pusch_snrx10 = norm_snrx10;
+      write_snr(norm_snrx10);
       if (true)
         LOG_I(NR_MAC,
               "[UE %04x] %4d.%2d. PUSCH rssi %4d snrx10 %3d phrx_tx_power %3d (mcs %d, nb_rb %2d) snrx10norm %4d (target %2d) PHR %d => TPC %d and TA %d\n",
@@ -989,7 +1011,7 @@ static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
               txpower_calc,
               UE_scheduling_control->ul_harq_processes[harq_pid].sched_pusch.mcs,
               UE_scheduling_control->ul_harq_processes[harq_pid].sched_pusch.rbSize,
-              UE_scheduling_control->pusch_snrx10,
+              norm_snrx10,
 	      target_snrx10,
               UE_scheduling_control->ph,
               UE_scheduling_control->tpc0,
