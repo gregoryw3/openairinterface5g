@@ -139,11 +139,15 @@ directory of the CU.
 You can do handover across DUs with a COTS UE. Note that these DUs should be
 separated by at least multiple meters to ensure that the UE will receive
 different signal strengths when moving between cells.
+In our setup we use a digital 4 channel attenuator that allows us to "control"
+the transmitted signal from both RUs. This allows us to create a setup in
+which the UE thinks it's changing positions between 2 cells, but in reality
+it's not moving.
 
 We support both intra-frequency and inter-frequency handovers. We have verified with USRPs
 only, although other radios should work as well.
 
-For UEs, we verified Quectel modules and iPhones. Note, though, that not all
+For UEs, we verified Quectel modules, iPhones and Samsung S23 Ultra. Note, though, that not all
 phones might work; for instance, we did not achieve handovers with a OnePlus
 Nord, yet.
 
@@ -165,9 +169,11 @@ neighbour relation of the DUs at the CU. To do so, proceed as follows:
    ```
 1. Fill in the [`neighbour-config.conf`](../ci-scripts/conf_files/neighbour-config.conf) configuration file as shown below, and
    `@include` it in the CU file.
-1. Start the CU and both DUs.
+1. Start the CU and both DUs. If you are using an attenuator, make sure that
+   the signal on one DU is stronger than the other.
+
 1. Bring the phone close to one cell, and leave flight mode. It should connect
-   to the DU to which it is closer.
+   to the DU to which it is closer/stronger signal.
 1. Move the UE towards the other DU; it should trigger an "A3 event" (Neighbour
    Becomes Better than Serving), and the CU will trigger the handover to the
    other DU.
@@ -175,7 +181,13 @@ neighbour relation of the DUs at the CU. To do so, proceed as follows:
 The output on the terminal should be the same as with RFsim. If no handover is
 triggered:
 
-- Make sure that both DUs use the same hardware.
+- Make sure that both DUs use the same hardware. In case of USRPs, make sure that
+  they are synched:
+  - Connect them to an Octoclock to provide a common 10MHz refrence and a PPS signal.
+  - Ensure the RU hosts are NTP-Synchronized.
+  - In the case of USRPs B200, ensure that the USRP "calls" the external time source (Octoclock)
+    after it sets its internal master clock rate. (For more info please refer to this
+    [merge request](https://gitlab.eurecom.fr/oai/openairinterface5g/-/merge_requests/3693).
 - Make sure that the UE sees both cells. For instance, you can switch to flight
   mode, go closer to the other DU, and switch off flight mode -- the UE should
   connect to that second DU.
@@ -187,6 +199,16 @@ decision about a handover is always at the network-side, the UE only "assists"
 through measurements telling the CU that one DU is stronger than others.
 Hence, "forcing" a handover just means that you manually trigger the handover,
 instead of waiting for UE measurement report.)
+ 
+You can run the setup:
+- Using Docker from this directory
+  ```
+  ci-scripts/yaml_files/5g_sa_f1_b210_ho
+  ```
+- To control the digital attenuator, a Python script was developed
+  ```
+  ci-scripts/attenuatorctl.py
+  ```
 
 ## Example neighbour configuration
 
@@ -224,7 +246,7 @@ neighbour_list = (
         physical_cellId = 1;
         absoluteFrequencySSB = 643296;
         subcarrierSpacing = 1; #30 KHz
-        band = 78;
+        band = 77;
         plmn = { mcc = 001; mnc = 01; mnc_length = 2};
         tracking_area_code = 1;
       }
@@ -239,7 +261,7 @@ neighbour_list = (
         physical_cellId = 0;
         absoluteFrequencySSB = 643296;
         subcarrierSpacing = 1; #30 KHz
-        band = 78;
+        band = 77;
         plmn = { mcc = 001; mnc = 01; mnc_length = 2};
         tracking_area_code = 1;
       }
@@ -272,7 +294,7 @@ nr_measurement_configuration = {
 `@include` this configuration file inside the gNB section of CU file as shown below.
 
 ```
-    plmn_list = ({ mcc = 222; mnc = 01; mnc_length = 2; snssaiList = ({ sst = 1, sd = 0xffffff })});
+    plmn_list = ({ mcc = 001; mnc = 03; mnc_length = 2; snssaiList = ({ sst = 1, sd = 0xffffff })});
 
 
     @include "neighbour-config.conf"
@@ -364,7 +386,10 @@ done
 
 ## Run the setup
 
-An N2 handover involves the transfer of a UE from one gNB to another via the 5G core network. Unlike F1 handover, where the CU handles the process internally between its DUs, N2 handover requires signaling through the AMF, making it a core-network-based handover.
+An N2 handover involves the transfer of a UE from one gNB to another via the
+5G core network. Unlike F1 handover, where the CU handles the process internally
+between its DUs, N2 handover requires signaling through the AMF, making it
+a core-network-based handover.
 
 We assume:
 
