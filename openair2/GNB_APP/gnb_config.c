@@ -1642,7 +1642,6 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
         // (one for each beam regardless of the number of antennas per beam)
         RC.nrmac[j]->radio_config.nb_bfw[0] = config.nb_bfw[0] = num_tx;  // number of tx antennas
         RC.nrmac[j]->radio_config.nb_bfw[1] = config.nb_bfw[1] = num_beam; // number of beams weights/indices
-        LOG_I(NR_PHY, "mjoang num_tx %d num_beam %d\n", num_tx, num_beam);
         RC.nrmac[j]->radio_config.bw_list = config.bw_list = calloc_or_fail(n, sizeof(*config.bw_list));
         for (int b = 0; b < n; b++)
           config.bw_list[b] = MacRLC_ParamList.paramarray[j][MACRLC_BEAMWEIGHTS_IDX].iptr[b];

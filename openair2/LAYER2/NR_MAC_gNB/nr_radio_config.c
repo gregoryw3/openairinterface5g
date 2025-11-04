@@ -656,8 +656,8 @@ static struct NR_SRS_Resource__resourceType__periodic *configure_periodic_srs(co
   int num_beam = 1;
   int beams_per_period = 1;
   if (beam_info->beam_mode != NO_BEAM_MODE) {
-    num_beam = (RC.nrmac[0]->radio_config.nb_bfw[1] > 0)? RC.nrmac[0]->radio_config.nb_bfw[1]: 1;
-    beams_per_period = (beam_info->beams_per_period > 0)? beam_info->beams_per_period: 1 ;
+    num_beam = (RC.nrmac[0]->radio_config.nb_bfw[1] > 0) ? RC.nrmac[0]->radio_config.nb_bfw[1] : 1;
+    beams_per_period = (beam_info->beams_per_period > 0) ? beam_info->beams_per_period : 1 ;
   } else {
     beam_idx = 0; // set to 0 as protection
   }
@@ -1315,7 +1315,7 @@ void set_pucch_power_config(NR_PUCCH_Config_t *pucch_Config, int do_csirs) {
   asn1cSeqAdd(&pucch_Config->spatialRelationInfoToAddModList->list,pucchspatial);
 }
 
-static void set_SR_periodandoffset(NR_SchedulingRequestResourceConfig_t *schedulingRequestResourceConfig, const NR_ServingCellConfigCommon_t *scc, int scs, int beam_idx)
+static void set_SR_periodandoffset(NR_SchedulingRequestResourceConfig_t *schedulingRequestResourceConfig, const NR_ServingCellConfigCommon_t *scc, int scs)
 {
   const frame_structure_t *fs = &RC.nrmac[0]->frame_structure;
   int sr_slot = 1; // in FDD SR in slot 1
@@ -1360,6 +1360,58 @@ static void set_SR_periodandoffset(NR_SchedulingRequestResourceConfig_t *schedul
   }
 }
 
+static void set_SR_periodandoffset_beam(NR_SchedulingRequestResourceConfig_t *schedulingRequestResourceConfig, const NR_ServingCellConfigCommon_t *scc, int scs, int beam_idx)
+{
+  const frame_structure_t *fs = &RC.nrmac[0]->frame_structure;
+  NR_beam_info_t *beam_info = &RC.nrmac[0]->beam_info;
+  int num_beam = (RC.nrmac[0]->radio_config.nb_bfw[1] > 0) ? RC.nrmac[0]->radio_config.nb_bfw[1] : 1;
+  int beams_per_period = (beam_info->beams_per_period > 0) ? beam_info->beams_per_period : 1;
+  int NUM_SSB_period = (num_beam % beams_per_period > 0) ? num_beam / beams_per_period + 1 : num_beam / beams_per_period;
+
+  int sr_slot = 1; // in FDD SR in slot 1
+  if (fs->frame_type == TDD)
+    sr_slot = get_first_ul_slot(fs, true);
+
+  int max_sr_slot_beam =  fs->numb_slots_period * NUM_SSB_period - 1;
+
+  schedulingRequestResourceConfig->periodicityAndOffset = calloc(1,sizeof(*schedulingRequestResourceConfig->periodicityAndOffset));
+
+  if(max_sr_slot_beam < 10 && scs < NR_SubcarrierSpacing_kHz60){
+    schedulingRequestResourceConfig->periodicityAndOffset->present = NR_SchedulingRequestResourceConfig__periodicityAndOffset_PR_sl10;
+    schedulingRequestResourceConfig->periodicityAndOffset->choice.sl10 = beam_idx * fs->numb_slots_period + sr_slot;
+    return;
+  }
+  else if(max_sr_slot_beam < 20 && scs < NR_SubcarrierSpacing_kHz120){
+    schedulingRequestResourceConfig->periodicityAndOffset->present = NR_SchedulingRequestResourceConfig__periodicityAndOffset_PR_sl20;
+    schedulingRequestResourceConfig->periodicityAndOffset->choice.sl20 = beam_idx * fs->numb_slots_period + sr_slot;
+    return;
+  }
+  else if(max_sr_slot_beam < 40){
+    schedulingRequestResourceConfig->periodicityAndOffset->present = NR_SchedulingRequestResourceConfig__periodicityAndOffset_PR_sl40;
+    schedulingRequestResourceConfig->periodicityAndOffset->choice.sl40 = beam_idx * fs->numb_slots_period + sr_slot;
+    return;
+  }
+  else if(max_sr_slot_beam < 80 || scs == NR_SubcarrierSpacing_kHz15){
+    schedulingRequestResourceConfig->periodicityAndOffset->present = NR_SchedulingRequestResourceConfig__periodicityAndOffset_PR_sl80;
+    schedulingRequestResourceConfig->periodicityAndOffset->choice.sl80 = beam_idx * fs->numb_slots_period + sr_slot;
+    return;
+  }
+  else if(max_sr_slot_beam < 160 || scs == NR_SubcarrierSpacing_kHz30){
+    schedulingRequestResourceConfig->periodicityAndOffset->present = NR_SchedulingRequestResourceConfig__periodicityAndOffset_PR_sl160;
+    schedulingRequestResourceConfig->periodicityAndOffset->choice.sl160 = beam_idx * fs->numb_slots_period + sr_slot;
+    return;
+  }
+  else if(max_sr_slot_beam < 320 || scs == NR_SubcarrierSpacing_kHz60){
+    schedulingRequestResourceConfig->periodicityAndOffset->present = NR_SchedulingRequestResourceConfig__periodicityAndOffset_PR_sl320;
+    schedulingRequestResourceConfig->periodicityAndOffset->choice.sl320 = beam_idx * fs->numb_slots_period + sr_slot;
+    return;
+  }
+  else {
+    schedulingRequestResourceConfig->periodicityAndOffset->present = NR_SchedulingRequestResourceConfig__periodicityAndOffset_PR_sl640;
+    schedulingRequestResourceConfig->periodicityAndOffset->choice.sl640 = beam_idx * fs->numb_slots_period + sr_slot;
+  }
+}
+
 static void scheduling_request_config(const NR_ServingCellConfigCommon_t *scc, NR_PUCCH_Config_t *pucch_Config, int scs, int beam_idx)
 {
   // format with <=2 bits in pucch resource set 0
@@ -1372,7 +1424,11 @@ static void scheduling_request_config(const NR_ServingCellConfigCommon_t *scc, N
   schedulingRequestResourceConfig->schedulingRequestResourceId = 1;
   schedulingRequestResourceConfig->schedulingRequestID = 0;
 
-  set_SR_periodandoffset(schedulingRequestResourceConfig, scc, scs, beam_idx);
+  NR_beam_info_t *beam_info = &RC.nrmac[0]->beam_info;
+  if (beam_info->beam_mode == NO_BEAM_MODE)
+    set_SR_periodandoffset(schedulingRequestResourceConfig, scc, scs);
+  else
+    set_SR_periodandoffset_beam(schedulingRequestResourceConfig, scc, scs, beam_idx);
 
   schedulingRequestResourceConfig->resource = calloc(1,sizeof(*schedulingRequestResourceConfig->resource));
   *schedulingRequestResourceConfig->resource = *pucchressetid;
@@ -1926,8 +1982,8 @@ static void set_csi_meas_periodicity(const NR_ServingCellConfigCommon_t *scc,
   int num_beam = 1;
   int beams_per_period = 1;
   if (beam_info->beam_mode != NO_BEAM_MODE) {
-    num_beam = (RC.nrmac[0]->radio_config.nb_bfw[1] > 0)? RC.nrmac[0]->radio_config.nb_bfw[1]: 1;
-    beams_per_period = (beam_info->beams_per_period > 0)? beam_info->beams_per_period: 1 ;
+    num_beam = (RC.nrmac[0]->radio_config.nb_bfw[1] > 0) ? RC.nrmac[0]->radio_config.nb_bfw[1]: 1;
+    beams_per_period = (beam_info->beams_per_period > 0) ? beam_info->beams_per_period: 1;
   } else {
     beam_idx = 0; // set to 0 as protection
   }
@@ -3726,8 +3782,8 @@ static bool verify_radio_configuration(int uid, const NR_ServingCellConfigCommon
   int num_beam = 1;
   int beams_per_period = 1;
   if (beam_info->beam_mode != NO_BEAM_MODE) {
-    num_beam = (RC.nrmac[0]->radio_config.nb_bfw[1] > 0)? RC.nrmac[0]->radio_config.nb_bfw[1]: 1;
-    beams_per_period = (beam_info->beams_per_period > 0)? beam_info->beams_per_period: 1 ;
+    num_beam = (RC.nrmac[0]->radio_config.nb_bfw[1] > 0) ? RC.nrmac[0]->radio_config.nb_bfw[1] : 1;
+    beams_per_period = (beam_info->beams_per_period > 0) ? beam_info->beams_per_period : 1;
   } else {
     beam_idx = 0; // set to 0 as protection
   }

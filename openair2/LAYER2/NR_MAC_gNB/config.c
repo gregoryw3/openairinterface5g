@@ -381,7 +381,7 @@ int get_ul_slot_offset(const frame_structure_t *fs, int idx, bool count_mixed, i
 
   /* Populate the indices of UL slots in the TDD period from the bitmap
   count also mixed slots with UL symbols if flag count_mixed is present */
-  int NUM_SSB_period = (num_beam%beams_per_period > 0) ? num_beam/beams_per_period + 1 : num_beam/beams_per_period;
+  int NUM_SSB_period = (num_beam % beams_per_period > 0) ? num_beam / beams_per_period + 1 : num_beam / beams_per_period;
   for (int j = 0; j < NUM_SSB_period; j++) {
     ul_slot_count = 0;
     for (int i = 0; i < fs->numb_slots_period; i++) {
@@ -395,7 +395,7 @@ int get_ul_slot_offset(const frame_structure_t *fs, int idx, bool count_mixed, i
   int period_idx = idx / ul_slot_count; // wrap up the count of complete TDD periods spanned by the index
   int ul_slot_idx_in_period = idx % ul_slot_count; // wrap up the UL slot index within the current TDD period
 
-  return ul_slot_idxs[beam_idx/beams_per_period][ul_slot_idx_in_period] + period_idx * fs->numb_slots_period * NUM_SSB_period;
+  return ul_slot_idxs[beam_idx / beams_per_period][ul_slot_idx_in_period] + period_idx * fs->numb_slots_period * NUM_SSB_period;
 }
 
 static void config_common(gNB_MAC_INST *nrmac, const nr_mac_config_t *config, NR_ServingCellConfigCommon_t *scc)
