@@ -1179,6 +1179,7 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
       }
       if (ie->measConfig) {
         LOG_I(NR_RRC, "RRCReconfiguration includes Measurement Configuration\n");
+        nr_rrc_mac_config_req_meas(rrc->ue_id, ie->measConfig);
         nr_rrc_ue_process_measConfig(rrcNB, ie->measConfig, &rrc->timers_and_constants);
       }
       if (ie->lateNonCriticalExtension) {
@@ -2434,13 +2435,10 @@ static void apply_ema(val_init_t *vi_rsrp_dBm, float filter_coeff_rsrp, int rsrp
   *meas_init = true;
 }
 
-void nr_ue_meas_filtering(rrcPerNB_t *rrc, bool is_neighboring_cell, uint16_t Nid_cell, bool csi_meas, int rsrp_dBm)
+void nr_ue_meas_filtering(rrcPerNB_t *rrc, meas_t *meas_cell, uint16_t Nid_cell, bool csi_meas, int rsrp_dBm)
 {
-  if (is_neighboring_cell)
-    return;
-
   l3_measurements_t *l3_measurements = &rrc->l3_measurements;
-  meas_t *meas_cell = &l3_measurements->serving_cell;
+
   if (meas_cell->Nid_cell != Nid_cell) {
     meas_cell->ss_rsrp_dBm.init = false;
     meas_cell->csi_rsrp_dBm.init = false;
@@ -2690,8 +2688,32 @@ void *rrc_nrue(void *notUsed)
           NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);
 
     rrcPerNB_t *rrcNB = rrc->perNB + NR_RRC_MAC_MEAS_DATA_IND(msg_p).gnb_index;
+    l3_measurements_t *l3_measurements = &rrcNB->l3_measurements;
+    meas_t *meas_cell;
+
+    if (NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell) {
+      uint16_t target_nid_cell = NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell;
+      meas_cell = &l3_measurements->neighboring_cell[0];
+      for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
+        if (l3_measurements->neighboring_cell[i].Nid_cell == target_nid_cell) {
+          meas_cell = &l3_measurements->neighboring_cell[i];
+          break;
+        }
+      }
+      if (meas_cell->Nid_cell != target_nid_cell) {
+        for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
+          if (!l3_measurements->neighboring_cell[i].ss_rsrp_dBm.init && !l3_measurements->neighboring_cell[i].csi_rsrp_dBm.init) {
+            meas_cell = &l3_measurements->neighboring_cell[i];
+            break;
+          }
+        }
+      }
+    } else {
+      meas_cell = &l3_measurements->serving_cell;
+    }
+
     nr_ue_meas_filtering(rrcNB,
-                         NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell,
+                         meas_cell,
                          NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell,
                          NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas,
                          NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);

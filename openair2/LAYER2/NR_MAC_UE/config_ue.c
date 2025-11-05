@@ -380,6 +380,81 @@ static void configure_ntn_ta(module_id_t module_id,
         ntn_ta->N_UE_TA_drift_variant);
 }
 
+static bool is_report_config_A3(NR_ReportConfigToAddModList_t *reportConfigToAddModList, NR_ReportConfigId_t reportConfigId)
+{
+  if (!reportConfigToAddModList)
+    return false;
+  for (int i = 0; i < reportConfigToAddModList->list.count; i++) {
+    NR_ReportConfigToAddMod_t *report_config = reportConfigToAddModList->list.array[i];
+    if (report_config->reportConfigId != reportConfigId)
+      continue;
+    if (report_config->reportConfig.present == NR_ReportConfigToAddMod__reportConfig_PR_reportConfigNR) {
+      NR_ReportConfigNR_t *reportConfigNR = report_config->reportConfig.choice.reportConfigNR;
+      if (reportConfigNR->reportType.present == NR_ReportConfigNR__reportType_PR_eventTriggered) {
+        NR_EventTriggerConfig_t *eventTriggerConfig = reportConfigNR->reportType.choice.eventTriggered;
+        if (eventTriggerConfig->eventId.present == NR_EventTriggerConfig__eventId_PR_eventA3) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+static NR_MeasObjectToAddMod_t *get_meas_object(NR_MeasObjectToAddModList_t *measObjectToAddModList, NR_MeasObjectId_t mo_id)
+{
+  if (!measObjectToAddModList)
+    return NULL;
+
+  for (int i = 0; i < measObjectToAddModList->list.count; i++) {
+    NR_MeasObjectToAddMod_t *meas_obj = measObjectToAddModList->list.array[i];
+    if (meas_obj->measObjectId != mo_id || meas_obj->measObject.present != NR_MeasObjectToAddMod__measObject_PR_measObjectNR)
+      continue;
+    return meas_obj;
+  }
+  return NULL;
+}
+
+void config_measConfig(NR_UE_MAC_INST_t *mac, const NR_MeasConfig_t *measConfig)
+{
+  if (measConfig->measIdToAddModList) {
+    int cell_idx = 0;
+    for (int i = 0; i < measConfig->measIdToAddModList->list.count; i++) {
+      NR_MeasIdToAddMod_t *measid = measConfig->measIdToAddModList->list.array[i];
+      if (!is_report_config_A3(measConfig->reportConfigToAddModList, measid->reportConfigId))
+        continue;
+
+      NR_MeasObjectToAddMod_t *meas_obj = get_meas_object(measConfig->measObjectToAddModList, measid->measObjectId);
+      if (!meas_obj)
+        continue;
+
+      NR_MeasObjectNR_t *measObjectNR = meas_obj->measObject.choice.measObjectNR;
+
+      uint32_t ssb_freq = 0;
+      if (measObjectNR->ssbFrequency) {
+        ssb_freq = *measObjectNR->ssbFrequency;
+      }
+      if (measObjectNR->cellsToAddModList) {
+        NR_CellsToAddModList_t *cellsToAddModList = measObjectNR->cellsToAddModList;
+        for (int j = 0; j < cellsToAddModList->list.count && cell_idx < NUMBER_OF_NEIGHBORING_CELLS_MAX; j++) {
+          NR_CellsToAddMod_t *cell = cellsToAddModList->list.array[j];
+          fapi_nr_neighboring_cell_t *neighboring_cell = &mac->phy_config.config_req.meas_config.nr_neighboring_cell[cell_idx];
+          neighboring_cell->Nid_cell = cell->physCellId;
+          neighboring_cell->ssb_freq = ssb_freq;
+          neighboring_cell->active = 1;
+          cell_idx++;
+        }
+      } else {
+        // We do not know PCI of neighboring cells, so we do blind search
+        fapi_nr_neighboring_cell_t *neighboring_cell = &mac->phy_config.config_req.meas_config.nr_neighboring_cell[cell_idx];
+        neighboring_cell->Nid_cell = -1;
+        neighboring_cell->ssb_freq = ssb_freq;
+        neighboring_cell->active = 1;
+      }
+    }
+  }
+}
+
 static void config_common_ue(NR_UE_MAC_INST_t *mac, NR_ServingCellConfigCommon_t *scc, int cc_idP)
 {
   fapi_nr_config_request_t *cfg = &mac->phy_config.config_req;
@@ -2799,4 +2874,11 @@ void nr_rrc_mac_config_req_cg(module_id_t module_id,
     ue_init_config_request(mac, mac->frame_structure.numb_slots_frame);
   ret = pthread_mutex_unlock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
+}
+
+void nr_rrc_mac_config_req_meas(module_id_t module_id, const NR_MeasConfig_t *measConfig)
+{
+  NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
+  config_measConfig(mac, measConfig);
+  mac->if_module->phy_config_request(&mac->phy_config);
 }
