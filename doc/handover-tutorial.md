@@ -186,9 +186,7 @@ triggered:
   - By connecting them to a GPS or an Octoclock to provide a common time/clock
     reference.
   - By synchronizing the RU hosts.
-  - By using Openairinterface starting tag [2025.w42](https://gitlab.eurecom.fr/oai/openairinterface5g/-/tree/2025.w42?ref_type=tags)
-    (A fix was added to force the USRP to "use" the time/clock provided by the
-    external source instead to its own master clock. for more info see [MR](https://gitlab.eurecom.fr/oai/openairinterface5g/-/merge_requests/3693)).
+  - Use at least tag `2025.w42`, which makes sure that also USRP B210s can be synchronized.
 - Make sure that the UE sees both cells. For instance, you can switch to flight
   mode, go closer to the other DU, and switch off flight mode -- the UE should
   connect to that second DU.
