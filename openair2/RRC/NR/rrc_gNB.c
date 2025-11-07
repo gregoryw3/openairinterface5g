@@ -1297,6 +1297,23 @@ static void f1u_dl_gtp_rollback(gNB_RRC_UE_t *UE)
   }
 }
 
+/** @brief Handle F1 handover reestablishment on target DU
+ *        Per 38.401 8.7: "If the UE accessed from a gNB-DU other than the original
+ *        one, the gNB-CU should trigger the UE Context Setup procedure".
+ * @param rrc RRC instance
+ * @param UE UE context
+ * @param gNB_DU_ue_id gNB-DU UE ID */
+static void rrc_handle_f1_ho_reestab_on_target(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const uint32_t gNB_DU_ue_id)
+{
+  DevAssert(UE->ho_context != NULL && UE->ho_context->target != NULL);
+  f1_ue_data_t ue_data = cu_get_f1_ue_data(UE->rrc_ue_id);
+  RETURN_IF_INVALID_ASSOC_ID(ue_data.du_assoc_id);
+  const nr_rrc_du_container_t *du = UE->ho_context->target->du;
+  f1ap_ue_context_setup_req_t req = rrc_fill_f1_ue_context_setup(rrc, UE, du, &gNB_DU_ue_id);
+  rrc->mac_rrc.ue_context_setup_request(ue_data.du_assoc_id, &req);
+  free_ue_context_setup_req(&req);
+}
+
 static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
                                                  sctp_assoc_t assoc_id,
                                                  const NR_RRCReestablishmentRequest_IEs_t *req,
@@ -1607,13 +1624,26 @@ static void rrc_gNB_process_MeasurementReport(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
   LOG_E(NR_RRC, "Incoming Report Type: %d is not supported! \n", report_config->choice.reportConfigNR->reportType.present);
 }
 
-static int handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_RRCReestablishmentComplete_t *cplt)
+static int handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc,
+                                             gNB_RRC_UE_t *UE,
+                                             const uint32_t gNB_DU_ue_id,
+                                             const NR_RRCReestablishmentComplete_t *cplt)
 {
   NR_RRCReestablishmentComplete__criticalExtensions_PR p = cplt->criticalExtensions.present;
   if (p != NR_RRCReestablishmentComplete__criticalExtensions_PR_rrcReestablishmentComplete) {
     LOG_E(NR_RRC, "UE %d: expected presence of rrcReestablishmentComplete, but message has %d\n", UE->rrc_ue_id, p);
     return -1;
   }
+
+  /* Check if reestablishing on target DU during handover and trigger UE Context Setup if needed */
+  if (UE->ho_context != NULL && UE->ho_context->target != NULL && UE->ho_context->source != NULL) {
+    if (UE->ho_context->target->du_ue_id == gNB_DU_ue_id) {
+      LOG_W(NR_RRC, "Reestablishment Complete on target DU during handover for UE %d: trigger UE Context Setup\n", UE->rrc_ue_id);
+      rrc_handle_f1_ho_reestab_on_target(rrc, UE, gNB_DU_ue_id);
+      return -1; // UE Context Setup was triggered, nothing more to do
+    }
+  }
+
   rrc_gNB_process_RRCReestablishmentComplete(rrc, UE, cplt->rrc_TransactionIdentifier);
 
   UE->ue_reestablishment_counter++;
@@ -2032,7 +2062,8 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
 
       case NR_UL_DCCH_MessageType__c1_PR_rrcReestablishmentComplete:
         LOG_UE_UL_EVENT(UE, "Received RRCReestablishmentComplete\n");
-        handle_rrcReestablishmentComplete(rrc, UE, ul_dcch_msg->message.choice.c1->choice.rrcReestablishmentComplete);
+        const NR_RRCReestablishmentComplete_t *rc = ul_dcch_msg->message.choice.c1->choice.rrcReestablishmentComplete;
+        handle_rrcReestablishmentComplete(rrc, UE, msg->gNB_DU_ue_id, rc);
         break;
 
       default:
@@ -2521,9 +2552,20 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
   }
 
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
-  if (UE->ho_context && UE->ho_context->source && UE->ho_context->source->du && UE->ho_context->source->du->assoc_id == assoc_id) {
-    LOG_W(NR_RRC, "UE %d: UE Context Modification Required during handover, ignoring message\n", UE->rrc_ue_id);
-    return;
+  if (UE->ho_context) {
+    nr_handover_context_t *ho_ctx = UE->ho_context;
+    if (ho_ctx->source && ho_ctx->source->du && ho_ctx->source->du->assoc_id == assoc_id) {
+      LOG_W(NR_RRC, "UE %d: UE Context Modification Required during handover, ignoring message\n", UE->rrc_ue_id);
+      return;
+    } else if (ho_ctx->target && ho_ctx->target->du && ho_ctx->target->du->assoc_id == assoc_id) {
+      /** 3GPP TS 38.401 8.7 steps 9'-10': "If the UE accessed from a gNB-DU other than the original
+       * one, the gNB-CU should trigger the UE Context Setup procedure". */
+      LOG_W(NR_RRC,
+            "UE %d: UE Context Modification Required from target DU during handover, triggering UE Context Setup\n",
+            UE->rrc_ue_id);
+      rrc_handle_f1_ho_reestab_on_target(rrc, UE, required->gNB_DU_ue_id);
+      return; // UE Context Setup was triggered, nothing more to do
+    }
   }
 
   if (required->du_to_cu_rrc_information && required->du_to_cu_rrc_information->cellGroupConfig) {
