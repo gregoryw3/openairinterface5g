@@ -28,7 +28,7 @@
 #* \note
 #* \warning
 #*/
-add_library(telnetsrv MODULE
+add_library(telnetsrv SHARED
             telnetsrv.c
             telnetsrv_proccmd.c
             telnetsrv_loader.c
@@ -84,4 +84,6 @@ add_dependencies(telnetsrv telnetsrv_o1)
 set_target_properties(telnetsrv telnetsrv_enb telnetsrv_5Gue telnetsrv_ci telnetsrv_ciUE
                       telnetsrv_bearer telnetsrv_rrc telnetsrv_o1
                       PROPERTIES LIBRARY_OUTPUT_DIRECTORY ../../..
+                      VERSION ${OAI_VERSION} 
+                      SOVERSION ${OAI_SOVERSION}
 )
