@@ -133,6 +133,7 @@ typedef struct {
   uint32_t ssb_rsrp;
   int ssb_rsrp_dBm;
   int consec_fail; // Counter for consecutive detection failures
+  bool valid_meas;
 } neighboring_cell_info_t;
 
 typedef struct {

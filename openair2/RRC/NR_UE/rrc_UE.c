@@ -2451,6 +2451,14 @@ void nr_ue_meas_filtering(rrcPerNB_t *rrc, meas_t *meas_cell, uint16_t Nid_cell,
     apply_ema(&meas_cell->ss_rsrp_dBm, l3_measurements->ssb_filter_coeff_rsrp, rsrp_dBm);
 }
 
+void nr_ue_meas_reset(meas_t *meas_cell, bool csi_meas)
+{
+  if (csi_meas)
+    meas_cell->csi_rsrp_dBm.init = false;
+  else
+    meas_cell->ss_rsrp_dBm.init = false;
+}
+
 static long get_measurement_report_interval_ms(NR_ReportInterval_t interval)
 {
   switch (interval) {
@@ -2767,26 +2775,19 @@ void *rrc_nrue(void *notUsed)
                                              sbcch->sdu_size, sbcch->rx_slss_id);
   case NR_RRC_MAC_MEAS_DATA_IND:
 
-    LOG_D(NR_RRC, "[%s][Nid_cell %i] Received %s measurements: RSRP = %i (dBm)\n",
-          NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell? "Neighboring cell" : "Active cell",
-          NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell,
-          NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas ? "CSI meas" : "SSB meas",
-          NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);
-
     rrcPerNB_t *rrcNB = rrc->perNB + NR_RRC_MAC_MEAS_DATA_IND(msg_p).gnb_index;
     l3_measurements_t *l3_measurements = &rrcNB->l3_measurements;
-    meas_t *meas_cell;
+    meas_t *meas_cell = NULL;
 
     if (NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell) {
       uint16_t target_nid_cell = NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell;
-      meas_cell = &l3_measurements->neighboring_cell[0];
       for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
         if (l3_measurements->neighboring_cell[i].Nid_cell == target_nid_cell) {
           meas_cell = &l3_measurements->neighboring_cell[i];
           break;
         }
       }
-      if (meas_cell->Nid_cell != target_nid_cell) {
+      if (!meas_cell) {
         for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
           if (!l3_measurements->neighboring_cell[i].ss_rsrp_dBm.init && !l3_measurements->neighboring_cell[i].csi_rsrp_dBm.init) {
             meas_cell = &l3_measurements->neighboring_cell[i];
@@ -2798,12 +2799,32 @@ void *rrc_nrue(void *notUsed)
       meas_cell = &l3_measurements->serving_cell;
     }
 
-    nr_ue_meas_filtering(rrcNB,
-                         meas_cell,
-                         NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell,
-                         NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas,
-                         NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);
-    nr_ue_check_meas_report(rrc, NR_RRC_MAC_MEAS_DATA_IND(msg_p).gnb_index);
+    if (!meas_cell) {
+      LOG_E(NR_RRC, "meas_cell not found!");
+      break;
+    }
+
+    if (NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell && NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm == INT_MAX) {
+      LOG_W(NR_RRC,
+            "[Nid_cell %i] Neighboring cell not detected. L3 measurements will be reset.\n",
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell);
+      meas_cell->Nid_cell = NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell;
+      nr_ue_meas_reset(meas_cell, NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas);
+    } else {
+      LOG_D(NR_RRC,
+            "[%s][Nid_cell %i] Received %s measurements: RSRP = %i (dBm)\n",
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell ? "Neighboring cell" : "Active cell",
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell,
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas ? "CSI meas" : "SSB meas",
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);
+
+      nr_ue_meas_filtering(rrcNB,
+                           meas_cell,
+                           NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell,
+                           NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas,
+                           NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);
+      nr_ue_check_meas_report(rrc, NR_RRC_MAC_MEAS_DATA_IND(msg_p).gnb_index);
+    }
     break;
 
   case NR_RRC_MAC_CCCH_DATA_IND: {
