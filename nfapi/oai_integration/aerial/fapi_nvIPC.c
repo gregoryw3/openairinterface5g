@@ -50,6 +50,7 @@
 #include "fapi_nvIPC.h"
 #include <nfapi_vnf.h>
 #include <nr_fapi_p7_utils.h>
+#include <nr_fapi_p5.h>
 #include "nfapi_interface.h"
 #include "nfapi.h"
 #include "nfapi_nr_interface_scf.h"
@@ -199,6 +200,34 @@ bool aerial_nr_send_p5_message(vnf_t *vnf, uint16_t p5_idx, nfapi_nr_p4_p5_messa
     int packedMessageLengthFAPI = -1;
     packedMessageLengthFAPI =
         vnf->_public.pack_func(msg, msg_len, tx_messagebufferFAPI, sizeof(tx_messagebufferFAPI), &vnf->_public.codec_config);
+
+    // Check if this is a CONFIG_REQUEST with DBT data
+    if (msg->message_id == NFAPI_NR_PHY_MSG_TYPE_CONFIG_REQUEST) {
+      nfapi_nr_config_request_scf_t *config_req = (nfapi_nr_config_request_scf_t *)msg;
+      if (config_req->dbt_config.num_dig_beams > 0) {
+        // Pack DBT data into separate buffer using existing pack function
+        uint8_t dbt_buffer[4096000]; // Large buffer for DBT data
+        uint8_t *write_ptr = dbt_buffer;
+        uint8_t *buffer_end = dbt_buffer + sizeof(dbt_buffer);
+        
+        nfapi_nr_dbt_tlv_ve_t dbt_tlv = {
+          .tl.tag = NFAPI_NR_CONFIG_BEAMFORMING_TABLE_TAG,
+          .value = config_req->dbt_config
+        };
+        
+        // Pack only the TLV Value, as the Header is already packed in the tx_messagebufferFAPI
+        if (pack_dbt_table_tlv_value(&dbt_tlv, &write_ptr, buffer_end)) {
+          const int dbt_size = write_ptr - dbt_buffer;
+          LOG_I(NFAPI_VNF, "Sending CONFIG.request with DBT data: num_beams=%u num_txrus=%u dbt_size=%d\n",
+                config_req->dbt_config.num_dig_beams, config_req->dbt_config.num_txrus, dbt_size);
+          return aerial_send_P5_msg_with_data(tx_messagebufferFAPI, packedMessageLengthFAPI, 
+                                              dbt_buffer, dbt_size, msg) == 0;
+        } else {
+          LOG_E(NFAPI_VNF, "Failed to pack DBT data\n");
+        }
+      }
+    }
+
     return aerial_send_P5_msg(tx_messagebufferFAPI, packedMessageLengthFAPI, msg) == 0;
   } else {
     NFAPI_TRACE(NFAPI_TRACE_INFO, "%s() cannot find pnf info for p5_idx:%d\n", __FUNCTION__, p5_idx);
@@ -261,6 +290,71 @@ bool aerial_send_P5_msg(void *packedBuf, uint32_t packedMsgLength, nfapi_nr_p4_p
   // Send the message
   int send_retval = ipc->tx_send_msg(ipc, &send_msg);
   if (send_retval < 0) {
+    LOG_E(NFAPI_VNF, "%s error: send TX message failed Error: %d\n", __FUNCTION__, send_retval);
+    ipc->tx_release(ipc, &send_msg);
+    return false;
+  }
+
+  ipc->notify(ipc, 1); // notify that there's 1 message in queue
+  return true;
+}
+
+bool aerial_send_P5_msg_with_data(void *packedBuf,
+                                  uint32_t packedMsgLength,
+                                  void *dataBuf,
+                                  uint32_t dataLength,
+                                  nfapi_nr_p4_p5_message_header_t *header)
+{
+  if (ipc == NULL) {
+    return false;
+  }
+  nv_ipc_msg_t send_msg = {0};
+  
+  // look for the specific message
+  switch (header->message_id) {
+    case NFAPI_NR_PHY_MSG_TYPE_PARAM_REQUEST:
+    case NFAPI_NR_PHY_MSG_TYPE_PARAM_RESPONSE:
+    case NFAPI_NR_PHY_MSG_TYPE_CONFIG_REQUEST:
+    case NFAPI_NR_PHY_MSG_TYPE_CONFIG_RESPONSE:
+    case NFAPI_NR_PHY_MSG_TYPE_START_REQUEST:
+    case NFAPI_NR_PHY_MSG_TYPE_START_RESPONSE:
+    case NFAPI_NR_PHY_MSG_TYPE_STOP_REQUEST:
+    case NFAPI_NR_PHY_MSG_TYPE_STOP_RESPONSE:
+      break;
+    default: {
+      if (header->message_id >= NFAPI_VENDOR_EXT_MSG_MIN && header->message_id <= NFAPI_VENDOR_EXT_MSG_MAX) {
+      } else {
+        NFAPI_TRACE(NFAPI_TRACE_ERROR, "%s NFAPI Unknown message ID %d\n", __FUNCTION__, header->message_id);
+      }
+    } break;
+  }
+
+  send_msg.msg_id = header->message_id;
+  send_msg.cell_id = 0;
+  send_msg.msg_len = packedMsgLength + 8; //adding 8 to account for the size of the FAPI header
+  send_msg.data_len = dataLength;
+  send_msg.data_pool = NV_IPC_MEMPOOL_CPU_LARGE;
+
+  // procedure is  allocate->fill->send
+  int alloc_retval = ipc->tx_allocate(ipc, &send_msg, 0);
+  if (alloc_retval != 0) {
+    LOG_E(NFAPI_VNF, "%s error: allocate TX buffer failed Error: %d\n", __FUNCTION__, alloc_retval);
+    ipc->tx_release(ipc, &send_msg);
+    return false;
+  }
+
+  memcpy(send_msg.msg_buf, packedBuf, send_msg.msg_len);
+  memcpy(send_msg.data_buf, dataBuf, send_msg.data_len);
+  LOG_D(NFAPI_VNF,
+        "send: cell_id=%d msg_id=0x%02X msg_len=%d data_len=%d data_pool=%d\n",
+        send_msg.cell_id,
+        send_msg.msg_id,
+        send_msg.msg_len,
+        send_msg.data_len,
+        send_msg.data_pool);
+  // Send the message
+  int send_retval = ipc->tx_send_msg(ipc, &send_msg);
+  if (send_retval != 0) {
     LOG_E(NFAPI_VNF, "%s error: send TX message failed Error: %d\n", __FUNCTION__, send_retval);
     ipc->tx_release(ipc, &send_msg);
     return false;

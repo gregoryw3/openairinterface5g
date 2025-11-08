@@ -391,6 +391,62 @@ int get_ul_slot_offset(const frame_structure_t *fs, int idx, bool count_mixed)
   return ul_slot_idxs[ul_slot_idx_in_period] + period_idx * fs->numb_slots_period;
 }
 
+
+nfapi_nr_dbt_pdu_t *load_dbt_from_csv(const char *filename) 
+{
+  FILE *fp = fopen(filename, "r");
+  if (!fp) { perror("fopen"); return NULL; }
+
+  char line[16384];
+  // read header line
+  if (!fgets(line, sizeof(line), fp)) { fclose(fp); return NULL; }
+
+  // count commas → number of columns
+  int num_cols = 1;
+  for (char *p = line; *p; p++) if (*p == ',') num_cols++;
+  int num_txrus = num_cols - 1;  // exclude "beamid"
+
+  // first pass: count beams
+  int num_beams = 0;
+  while (fgets(line, sizeof(line), fp)) num_beams++;
+  rewind(fp);
+  if (!fgets(line, sizeof(line), fp)) { fclose(fp); return NULL; } //skip header again
+
+  // allocate dbt
+  nfapi_nr_dbt_pdu_t *dbt = calloc(1, sizeof(*dbt));
+  dbt->num_dig_beams = num_beams;
+  dbt->num_txrus     = num_txrus;
+  dbt->dig_beam_list = calloc(num_beams, sizeof(*dbt->dig_beam_list));
+  LOG_E(NR_MAC, "Read %d beams and %d weights \n", num_beams, num_txrus);
+  int beam_idx = 0;
+  while (fgets(line, sizeof(line), fp)) {
+    nfapi_nr_dig_beam_t *beam = &dbt->dig_beam_list[beam_idx];
+    beam->txru_list = calloc(num_txrus, sizeof(*beam->txru_list));
+
+    char *tok = strtok(line, ",");
+    int col = 0;
+    while (tok) {
+      if (col == 0) {
+        // First column is the beam ID
+        beam->beam_idx = (uint16_t)atoi(tok);
+      } else {
+        // Subsequent columns are the complex weights
+        double re=0, im=0;
+        // handles "a+bj" or "a-bj"
+        sscanf(tok, "%lf%lfi", &re, &im);
+        beam->txru_list[col-1].dig_beam_weight_Re = (int16_t)(re * 32767);
+        beam->txru_list[col-1].dig_beam_weight_Im = (int16_t)(im * 32767);
+      }
+      tok = strtok(NULL, ",");
+      col++;
+    }
+    beam_idx++;
+  }
+
+  fclose(fp);
+  return dbt;
+}
+
 static void config_common(gNB_MAC_INST *nrmac, const nr_mac_config_t *config, NR_ServingCellConfigCommon_t *scc)
 {
   nfapi_nr_config_request_scf_t *cfg = &nrmac->config[0];
@@ -646,12 +702,23 @@ static void config_common(gNB_MAC_INST *nrmac, const nr_mac_config_t *config, NR
   cfg->ssb_table.ssb_mask_list[1].ssb_mask.tl.tag = NFAPI_NR_CONFIG_SSB_MASK_TAG;
   cfg->num_tlv += 2;
 
-  // logical antenna ports
+  // DBT table for L1
+  char csv_path[] = "/tmp/beams.csv";
+  nfapi_nr_dbt_pdu_t *dbt = load_dbt_from_csv(csv_path);
+  int num_txrus = 0;
+  if (dbt) {
+    cfg->dbt_config = *dbt;
+    num_txrus = dbt->num_txrus;
+  }
+  else{
+    num_txrus = 4;
+    LOG_E(NR_MAC, "Failed to load DBT config from %s\n", csv_path);
+  }
+  cfg->carrier_config.num_tx_ant.value = num_txrus;
   nr_pdsch_AntennaPorts_t pdsch_AntennaPorts = config->pdsch_AntennaPorts;
   int num_pdsch_antenna_ports = pdsch_AntennaPorts.N1 * pdsch_AntennaPorts.N2 * pdsch_AntennaPorts.XP;
-  cfg->carrier_config.num_tx_ant.value = num_pdsch_antenna_ports;
   AssertFatal(num_pdsch_antenna_ports > 0 && num_pdsch_antenna_ports < 33, "pdsch_AntennaPorts in 1...32\n");
-  cfg->carrier_config.num_tx_ant.tl.tag = NFAPI_NR_CONFIG_NUM_TX_ANT_TAG;
+  cfg->carrier_config.num_tx_ant.tl.tag = NFAPI_NR_CONFIG_NUM_TX_ANT_TAG;  
 
   int num_ssb = 0;
   for (int i = 0; i < 32; i++) {
@@ -672,7 +739,7 @@ static void config_common(gNB_MAC_INST *nrmac, const nr_mac_config_t *config, NR
   }
 
   int pusch_AntennaPorts = config->pusch_AntennaPorts;
-  cfg->carrier_config.num_rx_ant.value = pusch_AntennaPorts;
+  cfg->carrier_config.num_rx_ant.value = num_txrus;
   AssertFatal(pusch_AntennaPorts > 0 && pusch_AntennaPorts < 13, "pusch_AntennaPorts in 1...12\n");
   cfg->carrier_config.num_rx_ant.tl.tag = NFAPI_NR_CONFIG_NUM_RX_ANT_TAG;
   LOG_I(NR_MAC,
@@ -687,7 +754,13 @@ static void config_common(gNB_MAC_INST *nrmac, const nr_mac_config_t *config, NR
               cfg->carrier_config.num_tx_ant.value);
   cfg->num_tlv++;
   cfg->num_tlv++;
-
+  // setting tx and rx ports to the same value as the number of txrus in DBT
+  cfg->carrier_config.num_rx_port.value = pusch_AntennaPorts;
+  cfg->carrier_config.num_rx_port.tl.tag = NFAPI_NR_CONFIG_NUM_RX_PORT_TAG;
+  cfg->carrier_config.num_tx_port.value = num_pdsch_antenna_ports;
+  cfg->carrier_config.num_tx_port.tl.tag = NFAPI_NR_CONFIG_NUM_TX_PORT_TAG;
+  
+  if (dbt) free(dbt);
   // Frame structure configuration
   uint8_t mu = frequencyInfoUL->scs_SpecificCarrierList.list.array[0]->subcarrierSpacing;
   if (cfg->cell_config.frame_duplex_type.value == TDD) {
