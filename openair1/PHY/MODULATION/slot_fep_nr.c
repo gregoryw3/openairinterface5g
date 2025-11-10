@@ -251,7 +251,7 @@ void nr_ofdm_demod_and_rx_rotation(c16_t **rxdata,
     for (uint8_t symbol = 0; symbol < fp->symbols_per_slot; symbol++) {
       if (was_symbol_used[symbol] == true) {
         nr_slot_fep_ul(fp, (int32_t *)&rxdata[aa][0], (int32_t *)&rxdataF[aa][slot_offsetF], symbol, slot, 0);
-        apply_nr_rotation_symbol_RX(fp, rxdataF[aa], fp->symbol_rotation[linktype], fp->N_RB_UL, slot, symbol);
+        apply_nr_rotation_symbol_RX(fp, &rxdataF[aa][slot_offsetF + symbol * fp->ofdm_symbol_size], fp->symbol_rotation[linktype], fp->N_RB_UL, slot, symbol);
       }
     }
   }
