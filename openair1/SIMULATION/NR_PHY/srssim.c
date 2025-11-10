@@ -429,7 +429,7 @@ int main(int argc, char *argv[])
   srs_pdu.num_ant_ports = n_tx == 4 ? 2 : n_tx == 2 ? 1 : 0;
   srs_pdu.num_symbols = nb_symb_srs;
   srs_pdu.num_repetitions = 0; // Value: 0 = 1, 1 = 2, 2 = 4
-  srs_pdu.time_start_position = srs_start_symbol; // gNB uses actual symbol position in a slot
+  srs_pdu.time_start_position = fp->symbols_per_slot - 1 - srs_start_symbol;
   srs_pdu.bandwidth_index = 0;
   srs_pdu.config_index = rrc_get_max_nr_csrs(srs_pdu.bwp_size, srs_pdu.bandwidth_index);
   srs_pdu.sequence_id = 40;
@@ -469,7 +469,7 @@ int main(int argc, char *argv[])
   srs_config_pdu.num_ant_ports = srs_pdu.num_ant_ports;
   srs_config_pdu.num_symbols = srs_pdu.num_symbols;
   srs_config_pdu.num_repetitions = srs_pdu.num_repetitions;
-  srs_config_pdu.time_start_position = fp->symbols_per_slot - 1 - srs_pdu.time_start_position; // l_offset computation at UE
+  srs_config_pdu.time_start_position = srs_pdu.time_start_position;
   srs_config_pdu.bandwidth_index = srs_pdu.bandwidth_index;
   srs_config_pdu.config_index = srs_pdu.config_index;
   srs_config_pdu.sequence_id = srs_pdu.sequence_id;
@@ -501,7 +501,7 @@ int main(int argc, char *argv[])
   bool was_symbol_used[NR_NUMBER_OF_SYMBOLS_PER_SLOT] = {0};
   int slot_offset = fp->get_samples_slot_timestamp(slot, fp, 0);
   uint16_t ofdm_symbol_size = fp->ofdm_symbol_size;
-  int slot_offsetF = (slot % RU_RX_SLOT_DEPTH) * NR_SYMBOLS_PER_SLOT * ofdm_symbol_size;
+  int slot_offsetF = (slot % RU_RX_SLOT_DEPTH) * fp->symbols_per_slot * ofdm_symbol_size;
 
   c16_t *txF[n_tx];
   for (i = 0; i < n_tx; i++)
@@ -527,10 +527,10 @@ int main(int argc, char *argv[])
   int symbol_offset = slot_offset;
   int abs_first_symbol = slot * fp->symbols_per_slot;
   int idx_sym;
-  for (idx_sym = abs_first_symbol; idx_sym < abs_first_symbol + srs_pdu.time_start_position; idx_sym++)
+  for (idx_sym = abs_first_symbol; idx_sym < abs_first_symbol + srs_start_symbol; idx_sym++)
     symbol_offset += (idx_sym % (0x7 << fp->numerology_index)) ? fp->nb_prefix_samples : fp->nb_prefix_samples0;
 
-  symbol_offset += ofdm_symbol_size * srs_pdu.time_start_position;
+  symbol_offset += ofdm_symbol_size * srs_start_symbol;
   int symbol_length = ofdm_symbol_size + (idx_sym % (0x7 << fp->numerology_index)) ? fp->nb_prefix_samples : fp->nb_prefix_samples0;
 
   // Compute transmitter energy level
