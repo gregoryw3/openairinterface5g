@@ -830,6 +830,131 @@ static bool check_and_configure_srs_info(nfapi_nr_srs_pdu_t *srs_config_pdu, nr_
   return false;
 }
 
+void nr_srs_rx_procedures(PHY_VARS_gNB *gNB,
+                          int frame_rx,
+                          int slot_rx,
+                          uint8_t nb_antennas_rx,
+                          uint8_t N_ap,
+                          uint8_t N_symb_SRS,
+                          uint16_t ofdm_symbol_size,
+                          NR_gNB_SRS_t *srs,
+                          nr_srs_info_t *nr_srs_info,
+                          int *srs_est,
+                          c16_t srs_estimated_channel_freq[][N_ap][ofdm_symbol_size * N_symb_SRS],
+                          c16_t srs_estimated_channel_time[][N_ap][NR_SRS_IDFT_OVERSAMP_FACTOR * ofdm_symbol_size],
+                          int16_t *snr_per_rb,
+                          uint16_t *timing_advance_offset,
+                          int16_t *timing_advance_offset_nsec,
+                          int16_t *srs_toa)
+{
+  NR_DL_FRAME_PARMS *frame_parms = &gNB->frame_parms;
+  nfapi_nr_srs_pdu_t *srs_pdu = &srs->srs_pdu;
+  c16_t srs_received_signal[nb_antennas_rx][ofdm_symbol_size * N_symb_SRS];
+  c16_t srs_received_noise[nb_antennas_rx][ofdm_symbol_size * N_symb_SRS];
+  c16_t srs_estimated_channel_time_shifted[nb_antennas_rx][N_ap][NR_SRS_IDFT_OVERSAMP_FACTOR * ofdm_symbol_size];
+
+  start_meas(&gNB->generate_srs_stats);
+
+  if (check_and_configure_srs_info(srs_pdu, nr_srs_info)) {
+    generate_srs_nr(frame_parms, nr_srs_info->srs_generated_signal, 0, srs_pdu->bwp_start, nr_srs_info, AMP, frame_rx, slot_rx);
+  }
+
+  stop_meas(&gNB->generate_srs_stats);
+  c16_t **rxdataF = gNB->common_vars.rxdataF[srs->beam_nb];
+  start_meas(&gNB->get_srs_signal_stats);
+  *srs_est = nr_get_srs_signal(gNB, rxdataF, frame_rx, slot_rx, srs_pdu, nr_srs_info, srs_received_signal, srs_received_noise);
+  stop_meas(&gNB->get_srs_signal_stats);
+
+  uint32_t signal_power[nb_antennas_rx][N_ap];
+  uint32_t noise_power[nb_antennas_rx];
+  uint32_t signal_power_avg = 0;
+  uint32_t noise_power_avg = 0;
+  int16_t noise_power_per_rb[srs_pdu->bwp_size];
+  memset(noise_power_per_rb, 0, srs_pdu->bwp_size * sizeof(int16_t));
+
+  if (*srs_est >= 0) {
+    start_meas(&gNB->srs_channel_estimation_stats);
+    for (int ant_rx_ind = 0; ant_rx_ind < nb_antennas_rx; ant_rx_ind++) {
+      for (int p_ind = 0; p_ind < N_ap; p_ind++) {
+        nr_srs_channel_estimation(ant_rx_ind,
+                                  p_ind,
+                                  ofdm_symbol_size,
+                                  frame_parms->first_carrier_offset,
+                                  N_symb_SRS,
+                                  srs_pdu,
+                                  nr_srs_info,
+                                  nr_srs_info->srs_generated_signal[p_ind],
+                                  srs_received_signal[ant_rx_ind],
+                                  srs_received_noise[ant_rx_ind],
+                                  srs_estimated_channel_freq[ant_rx_ind][p_ind],
+                                  srs_estimated_channel_time[ant_rx_ind][p_ind],
+                                  srs_estimated_channel_time_shifted[ant_rx_ind][p_ind],
+                                  &signal_power[ant_rx_ind][p_ind],
+                                  &noise_power[ant_rx_ind],
+                                  noise_power_per_rb);
+        signal_power_avg += signal_power[ant_rx_ind][p_ind];
+
+        T(T_GNB_PHY_UL_FREQ_CHANNEL_ESTIMATE,
+          T_INT(gNB->Mod_id),
+          T_INT(srs_pdu->rnti),
+          T_INT(frame_rx),
+          T_INT(slot_rx),
+          T_INT(ant_rx_ind),
+          T_INT(p_ind),
+          T_BUFFER(srs_estimated_channel_freq[ant_rx_ind][p_ind], N_symb_SRS * ofdm_symbol_size * sizeof(c16_t)));
+
+        T(T_GNB_PHY_UL_TIME_CHANNEL_ESTIMATE,
+          T_INT(gNB->Mod_id),
+          T_INT(srs_pdu->rnti),
+          T_INT(frame_rx),
+          T_INT(slot_rx),
+          T_INT(ant_rx_ind),
+          T_INT(p_ind),
+          T_BUFFER(srs_estimated_channel_time_shifted[ant_rx_ind][p_ind], ofdm_symbol_size * sizeof(c16_t)));
+      }
+      noise_power_avg += noise_power[ant_rx_ind];
+    }
+    signal_power_avg /= (nb_antennas_rx * N_ap);
+    noise_power_avg /= nb_antennas_rx;
+    signal_power_avg = max(signal_power_avg, 1);
+    gNB->srs->snr = dB_fixed(signal_power_avg) - dB_fixed(max(noise_power_avg, 1));
+
+    const uint16_t m_SRS_b = get_m_srs(srs_pdu->config_index, srs_pdu->bandwidth_index);
+    for (int rb = 0; rb < m_SRS_b; rb++) {
+      snr_per_rb[rb] = dB_fixed(signal_power_avg) - dB_fixed(max(noise_power_per_rb[rb] / nb_antennas_rx, 1));
+    }
+    stop_meas(&gNB->srs_channel_estimation_stats);
+
+    start_meas(&gNB->srs_timing_advance_stats);
+    for (int ant_rx_ind = 0; ant_rx_ind < nb_antennas_rx; ant_rx_ind++) {
+      nr_est_srs_timing_advance_offset(ofdm_symbol_size,
+                                       srs_estimated_channel_time[ant_rx_ind],
+                                       ant_rx_ind,
+                                       N_ap,
+                                       frame_parms->samples_per_frame,
+                                       &timing_advance_offset[ant_rx_ind],
+                                       &timing_advance_offset_nsec[ant_rx_ind],
+                                       &srs_toa[ant_rx_ind]);
+    }
+    stop_meas(&gNB->srs_timing_advance_stats);
+
+    T(T_GNB_PHY_UL_SNR_ESTIMATE,
+      T_INT(0),
+      T_INT(srs_pdu->rnti),
+      T_INT(frame_rx),
+      T_INT(0),
+      T_INT(0),
+      T_BUFFER(snr_per_rb, srs_pdu->bwp_size * sizeof(int16_t)));
+
+    T(T_GNB_PHY_UL_SRS_TOA_NS,
+      T_INT(gNB->Mod_id),
+      T_INT(srs_pdu->rnti),
+      T_INT(frame_rx),
+      T_INT(slot_rx),
+      T_BUFFER(timing_advance_offset_nsec, nb_antennas_rx * sizeof(int16_t)));
+  }
+}
+
 int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, NR_UL_IND_t *UL_INFO)
 {
   /* those variables to log T_GNB_PHY_PUCCH_PUSCH_IQ only when we try to decode */
@@ -1041,82 +1166,41 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
 
         start_meas(&gNB->rx_srs_stats);
 
-        NR_DL_FRAME_PARMS *frame_parms = &gNB->frame_parms;
+        uint8_t N_symb_SRS = 1 << srs->srs_pdu.num_symbols;
+        uint8_t N_ap = 1 << srs->srs_pdu.num_ant_ports;
+        uint8_t nb_antennas_rx = gNB->frame_parms.nb_antennas_rx;
+        uint16_t ofdm_symbol_size = gNB->frame_parms.ofdm_symbol_size;
+        int16_t snr_per_rb[srs->srs_pdu.bwp_size];
         nfapi_nr_srs_pdu_t *srs_pdu = &srs->srs_pdu;
-        uint8_t N_symb_SRS = 1 << srs_pdu->num_symbols;
-        c16_t srs_received_signal[frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size * N_symb_SRS];
-        c16_t srs_received_noise[frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size * N_symb_SRS];
-        c16_t srs_estimated_channel_freq[frame_parms->nb_antennas_rx][1 << srs_pdu->num_ant_ports]
-                                        [frame_parms->ofdm_symbol_size * N_symb_SRS] __attribute__((aligned(32)));
-        c16_t srs_estimated_channel_time[frame_parms->nb_antennas_rx][1 << srs_pdu->num_ant_ports][frame_parms->ofdm_symbol_size]
+        uint16_t timing_advance_offset[nb_antennas_rx];
+        int16_t timing_advance_offset_nsec[nb_antennas_rx];
+        int16_t srs_toa[nb_antennas_rx];
+        int srs_est;
+
+        c16_t srs_estimated_channel_freq[nb_antennas_rx][N_ap][ofdm_symbol_size * N_symb_SRS] __attribute__((aligned(32)));
+        c16_t srs_estimated_channel_time[nb_antennas_rx][N_ap][NR_SRS_IDFT_OVERSAMP_FACTOR * ofdm_symbol_size]
             __attribute__((aligned(32)));
-        c16_t srs_estimated_channel_time_shifted[frame_parms->nb_antennas_rx][1 << srs_pdu->num_ant_ports]
-                                                [frame_parms->ofdm_symbol_size];
-        int16_t snr_per_rb[srs_pdu->bwp_size];
 
-        start_meas(&gNB->generate_srs_stats);
-
-        if (check_and_configure_srs_info(srs_pdu, gNB->nr_srs_info[i])) {
-          generate_srs_nr(frame_parms,
-                          gNB->nr_srs_info[i]->srs_generated_signal,
-                          0,
-                          srs_pdu->bwp_start,
-                          gNB->nr_srs_info[i],
-                          AMP,
-                          frame_rx,
-                          slot_rx);
-        }
-        stop_meas(&gNB->generate_srs_stats);
-        c16_t **rxdataF = gNB->common_vars.rxdataF[srs->beam_nb];
-        start_meas(&gNB->get_srs_signal_stats);
-        int srs_est = nr_get_srs_signal(gNB, rxdataF, frame_rx, slot_rx, srs_pdu, gNB->nr_srs_info[i], srs_received_signal, srs_received_noise);
-        stop_meas(&gNB->get_srs_signal_stats);
-
-        if (srs_est >= 0) {
-          start_meas(&gNB->srs_channel_estimation_stats);
-          nr_srs_channel_estimation(gNB,
-                                    frame_rx,
-                                    slot_rx,
-                                    srs_pdu,
-                                    gNB->nr_srs_info[i],
-                                    (const c16_t**)gNB->nr_srs_info[i]->srs_generated_signal,
-                                    srs_received_signal,
-                                    srs_received_noise,
-                                    srs_estimated_channel_freq,
-                                    srs_estimated_channel_time,
-                                    srs_estimated_channel_time_shifted,
-                                    snr_per_rb,
-                                    &gNB->srs->snr);
-          stop_meas(&gNB->srs_channel_estimation_stats);
-        }
+        nr_srs_rx_procedures(gNB,
+                             frame_rx,
+                             slot_rx,
+                             nb_antennas_rx,
+                             N_ap,
+                             N_symb_SRS,
+                             ofdm_symbol_size,
+                             srs,
+                             gNB->nr_srs_info[i],
+                             &srs_est,
+                             srs_estimated_channel_freq,
+                             srs_estimated_channel_time,
+                             snr_per_rb,
+                             timing_advance_offset,
+                             timing_advance_offset_nsec,
+                             srs_toa);
 
         if ((gNB->srs->snr * 10) < gNB->srs_thres) {
           srs_est = -1;
         }
-
-        T(T_GNB_PHY_UL_FREQ_CHANNEL_ESTIMATE,
-          T_INT(0),
-          T_INT(srs_pdu->rnti),
-          T_INT(frame_rx),
-          T_INT(0),
-          T_INT(0),
-          T_BUFFER(srs_estimated_channel_freq[0][0], frame_parms->ofdm_symbol_size * sizeof(int32_t)));
-
-        T(T_GNB_PHY_UL_TIME_CHANNEL_ESTIMATE,
-          T_INT(0),
-          T_INT(srs_pdu->rnti),
-          T_INT(frame_rx),
-          T_INT(0),
-          T_INT(0),
-          T_BUFFER(srs_estimated_channel_time_shifted[0][0], frame_parms->ofdm_symbol_size * sizeof(int32_t)));
-
-        T(T_GNB_PHY_UL_SNR_ESTIMATE,
-          T_INT(0),
-          T_INT(srs_pdu->rnti),
-          T_INT(frame_rx),
-          T_INT(0),
-          T_INT(0),
-          T_BUFFER(snr_per_rb, srs_pdu->bwp_size * sizeof(int16_t)));
 
         UL_INFO->srs_ind.sfn = frame_rx;
         UL_INFO->srs_ind.slot = slot_rx;
@@ -1126,10 +1210,11 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
         nfapi_nr_srs_indication_pdu_t *srs_indication = UL_INFO->srs_pdu_list + UL_INFO->srs_ind.number_of_pdus++;
         srs_indication->handle = srs_pdu->handle;
         srs_indication->rnti = srs_pdu->rnti;
-        start_meas(&gNB->srs_timing_advance_stats);
-        srs_indication->timing_advance_offset = srs_est >= 0 ? nr_est_timing_advance_srs(frame_parms, srs_estimated_channel_time[0]) : 0xFFFF;
-        stop_meas(&gNB->srs_timing_advance_stats);
-        srs_indication->timing_advance_offset_nsec = srs_est >= 0 ? (int16_t)((((int32_t)srs_indication->timing_advance_offset - 31) * ((int32_t)TC_NSEC_x32768)) >> 15) : 0xFFFF;
+        // TODO currently we fill timing_advance_offset and timing_advance_offset_nsec for antenna 0. Need to extend it for other
+        // antennas
+        srs_indication->timing_advance_offset = srs_est >= 0 ? timing_advance_offset[0] : 0xFFFF;
+        srs_indication->timing_advance_offset_nsec = srs_est >= 0 ? timing_advance_offset_nsec[0] : 0x8000;
+
         switch (srs_pdu->srs_parameters_v4.usage) {
           case 0:
             LOG_W(NR_PHY, "SRS report was not requested by MAC\n");
@@ -1171,13 +1256,17 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
             start_meas(&gNB->srs_beam_report_stats);
             nfapi_nr_srs_beamforming_report_t nr_srs_bf_report;
             nr_srs_bf_report.prg_size = srs_pdu->beamforming.prg_size;
-            nr_srs_bf_report.num_symbols = 1 << srs_pdu->num_symbols;
+            nr_srs_bf_report.num_symbols = N_symb_SRS;
             nr_srs_bf_report.wide_band_snr = srs_est >= 0 ? (gNB->srs->snr + 64) << 1 : 0xFF; // 0xFF will be set if this field is invalid
-            nr_srs_bf_report.num_reported_symbols = 1 << srs_pdu->num_symbols;
+            nr_srs_bf_report.num_reported_symbols = N_symb_SRS;
             AssertFatal(nr_srs_bf_report.num_reported_symbols == 1,
                         "nr_srs_bf_report.num_reported_symbols %i not handled yet!\n",
                         nr_srs_bf_report.num_reported_symbols);
-            fill_srs_reported_symbol(&nr_srs_bf_report.reported_symbol_list[0], srs_pdu, frame_parms->N_RB_UL, snr_per_rb, srs_est);
+            fill_srs_reported_symbol(&nr_srs_bf_report.reported_symbol_list[0],
+                                     srs_pdu,
+                                     gNB->frame_parms.N_RB_UL,
+                                     snr_per_rb,
+                                     srs_est);
 
 #ifdef SRS_IND_DEBUG
             LOG_I(NR_PHY, "nr_srs_bf_report.prg_size = %i\n", nr_srs_bf_report.prg_size);
@@ -1203,7 +1292,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
             start_meas(&gNB->srs_iq_matrix_stats);
             nfapi_nr_srs_normalized_channel_iq_matrix_t nr_srs_channel_iq_matrix;
             nr_srs_channel_iq_matrix.normalized_iq_representation = srs_pdu->srs_parameters_v4.iq_representation;
-            nr_srs_channel_iq_matrix.num_gnb_antenna_elements = gNB->frame_parms.nb_antennas_rx;
+            nr_srs_channel_iq_matrix.num_gnb_antenna_elements = nb_antennas_rx;
             nr_srs_channel_iq_matrix.num_ue_srs_ports = srs_pdu->srs_parameters_v4.num_total_ue_antennas;
             nr_srs_channel_iq_matrix.prg_size = srs_pdu->srs_parameters_v4.prg_size;
             nr_srs_channel_iq_matrix.num_prgs = srs_pdu->srs_parameters_v4.srs_bandwidth_size / srs_pdu->srs_parameters_v4.prg_size;
