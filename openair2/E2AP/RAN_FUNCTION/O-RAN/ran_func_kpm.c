@@ -417,9 +417,18 @@ bool read_kpm_sm(void* data)
       }
       break;
     }
+    case FORMAT_1_ACTION_DEFINITION: {
+      kpm->ind.hdr = kpm_ind_hdr();
+
+      kpm->ind.msg.type = FORMAT_1_INDICATION_MESSAGE;
+      cudu_ue_info_pair_t ue_info = {0}; // not used
+      const size_t ue_idx = 0; // not used
+      kpm->ind.msg.frm_1 = fill_kpm_ind_msg_frm_1(ue_info, ue_idx, &kpm->act_def->frm_1);
+      break;
+    }
 
     default: {
-      AssertFatal(kpm->act_def->type == FORMAT_4_ACTION_DEFINITION, "Action Definition Format %d not yet implemented", kpm->act_def->type);
+      AssertFatal(false, "Action Definition Format %d not yet implemented", kpm->act_def->type);
     }
   }
   
@@ -492,6 +501,53 @@ static const meas_list ran_def_kpm_node[END_NGRAN_NODE_TYPE] = {
     NULL,
 };
 
+static bin_range_def_t* fill_pdsch_msc_dist_bins()
+{
+  bin_range_def_t* bin_range = calloc(1, sizeof(bin_range_def_t));
+  assert(bin_range != NULL && "Memory exhausted");
+
+  // [1, 65535]
+  // Bin X
+  bin_range->bin_x_lst_len = 8;
+  bin_range->bin_x_lst = calloc(bin_range->bin_x_lst_len, sizeof(bin_distr_t));
+  assert(bin_range->bin_x_lst != NULL && "Memory exhausted");
+  for (size_t i = 0; i < bin_range->bin_x_lst_len; i++) {
+    bin_range->bin_x_lst[i].bin_index = i + 1;
+    bin_range->bin_x_lst[i].start_value.value = INTEGER_BIN_RANGE;
+    bin_range->bin_x_lst[i].start_value.int_value = 0;
+    bin_range->bin_x_lst[i].end_value.value = INTEGER_BIN_RANGE;
+    bin_range->bin_x_lst[i].end_value.int_value = 4294967295;
+  }
+
+  // [0, 65535]
+  // Bin Y
+  bin_range->bin_y_lst_len = 3;
+  bin_range->bin_y_lst = calloc(bin_range->bin_y_lst_len, sizeof(bin_distr_t));
+  assert(bin_range->bin_y_lst != NULL && "Memory exhausted");
+  for (size_t i = 0; i < bin_range->bin_y_lst_len; i++) {
+    bin_range->bin_y_lst[i].bin_index = i + 1;
+    bin_range->bin_y_lst[i].start_value.value = INTEGER_BIN_RANGE;
+    bin_range->bin_y_lst[i].start_value.int_value = 0;
+    bin_range->bin_y_lst[i].end_value.value = INTEGER_BIN_RANGE;
+    bin_range->bin_y_lst[i].end_value.int_value = 4294967295;
+  }
+
+  // [0, 65535]
+  // Bin Z
+  bin_range->bin_z_lst_len = 32;
+  bin_range->bin_z_lst = calloc(bin_range->bin_z_lst_len, sizeof(bin_distr_t));
+  assert(bin_range->bin_z_lst != NULL && "Memory exhausted");
+  for (size_t i = 0; i < bin_range->bin_z_lst_len; i++) {
+    bin_range->bin_z_lst[i].bin_index = i;
+    bin_range->bin_z_lst[i].start_value.value = INTEGER_BIN_RANGE;
+    bin_range->bin_z_lst[i].start_value.int_value = 0;
+    bin_range->bin_z_lst[i].end_value.value = INTEGER_BIN_RANGE;
+    bin_range->bin_z_lst[i].end_value.int_value = 4294967295;
+  }
+
+  return bin_range;
+}
+
 static ric_report_style_item_t* fill_kpm_def_report_style_1(const ngran_node_t node_type)
 {
   const char** kpm_node_meas = ran_def_kpm_node[node_type];
@@ -522,7 +578,12 @@ static ric_report_style_item_t* fill_kpm_def_report_style_1(const ngran_node_t n
     meas_item->id = NULL;
 
     // 8.3.26  -  OPTIONAL
-    meas_item->bin_range_def = NULL;
+    if (strcmp(kpm_node_meas[i], "CARR.PDSCHMCSDist") == 0) {
+      meas_item->bin_range_def = fill_pdsch_msc_dist_bins();
+    } else {
+      meas_item->bin_range_def = NULL;
+    }
+
   }
 
   // Supported RIC Indication Formats
@@ -572,6 +633,17 @@ static ric_report_style_item_t* fill_kpm_def_report_style_4(const ngran_node_t n
   return report_item;
 }
 
+static size_t get_report_styles(ric_report_style_item_t **styles_lst, ngran_node_t node_type)
+{
+  ric_report_style_item_t *style1 = fill_kpm_def_report_style_1(node_type);
+  ric_report_style_item_t *style4 = fill_kpm_def_report_style_4(node_type);
+  size_t count = 0;
+
+  if (style1) styles_lst[count++] = style1;
+  if (style4) styles_lst[count++] = style4;
+
+  return count;
+}
 void read_kpm_setup_sm(void* e2ap)
 {
   assert(e2ap != NULL);
@@ -587,21 +659,21 @@ void read_kpm_setup_sm(void* e2ap)
   // [1, 65535]
   // 3GPP TS 28.552
   const ngran_node_t node_type = get_e2_node_type();
-  ric_report_style_item_t *report_item_style_4 = fill_kpm_def_report_style_4(node_type);
-  ric_report_style_item_t *report_item_style_1 = fill_kpm_def_report_style_1(node_type);
-  if (report_item_style_4 == NULL && report_item_style_1 == NULL) {
-    return; // e.g. CU-CP node, doesn't support any measurements
-  } else if (report_item_style_4 != NULL && report_item_style_1 == NULL) {
-    kpm->ran_func_def.sz_ric_report_style_list = 1;
-    kpm->ran_func_def.ric_report_style_list = report_item_style_4;
-  } else if (report_item_style_4 == NULL && report_item_style_1 != NULL) {
-    kpm->ran_func_def.sz_ric_report_style_list = 1;
-    kpm->ran_func_def.ric_report_style_list = report_item_style_1;
+  ric_report_style_item_t *styles_lst[5];
+  size_t num_styles = get_report_styles(styles_lst, node_type);
+  if (num_styles == 0) {
+    return;
+  } else if (num_styles == 1) {
+    kpm->ran_func_def.ric_report_style_list = styles_lst[0];
   } else {
-    kpm->ran_func_def.sz_ric_report_style_list = 2;
-    kpm->ran_func_def.ric_report_style_list[0] = *report_item_style_4;
-    kpm->ran_func_def.ric_report_style_list[1] = *report_item_style_1;
+    kpm->ran_func_def.ric_report_style_list = calloc(num_styles, sizeof(ric_report_style_item_t));
+    assert(kpm->ran_func_def.ric_report_style_list != NULL && "Memory exhausted");
+    for (size_t i = 0; i < num_styles; i++) {
+      kpm->ran_func_def.ric_report_style_list[i] = cp_ric_report_style_item(styles_lst[i]);
+      free_ric_report_style_item(styles_lst[i]);
+    }
   }
+  kpm->ran_func_def.sz_ric_report_style_list = num_styles;
 
   // Sequence of Event Trigger styles
   const size_t sz_ev_tr = 1;
