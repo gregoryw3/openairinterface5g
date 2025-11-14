@@ -48,7 +48,6 @@
 
 int beam_index_allocation(bool das,
                           int fapi_beam_index,
-                          nfapi_nr_analog_beamforming_ve_t *analog_bf,
                           NR_gNB_COMMON *common_vars,
                           int slot,
                           int symbols_per_slot,
@@ -59,7 +58,9 @@ int beam_index_allocation(bool das,
   if (das)
     return fapi_beam_index;
 
-  int ru_beam_idx = analog_bf->analog_beam_list[fapi_beam_index].value & 0x7fff;
+  int msb = (fapi_beam_index >> 15) & 0x1;
+  AssertFatal(msb == 1, "Can't handle preconfigured DBM yet\n");
+  int ru_beam_idx = fapi_beam_index & 0x7fff;
   int idx = -1;
   for (int j = 0; j < common_vars->num_beams_period; j++) {
     // L2 analog beam implementation is slot based, so we need to verify occupancy for the whole slot
@@ -142,7 +143,6 @@ void nr_common_signal_procedures(PHY_VARS_gNB *gNB, int frame, int slot, nfapi_n
   int bitmap = SL_to_bitmap(ssb_start_symbol, 4); // 4 ssb symbols
   int beam_nb = beam_index_allocation(gNB->enable_analog_das,
                                       pb->prgs_list[0].dig_bf_interface_list[0].beam_idx,
-                                      &cfg->analog_beamforming_ve,
                                       &gNB->common_vars,
                                       slot,
                                       fp->symbols_per_slot,
@@ -285,7 +285,6 @@ void phy_procedures_gNB_TX(processingData_L1tx_t *msgTx,
         csi_bitmap |= ((1 << lprime_num) - 1) << mapping_parms.loverline[j];
       int beam_nb = beam_index_allocation(gNB->enable_analog_das,
                                           pb->prgs_list[0].dig_bf_interface_list[0].beam_idx,
-                                          &cfg->analog_beamforming_ve,
                                           &gNB->common_vars,
                                           slot,
                                           fp->symbols_per_slot,
