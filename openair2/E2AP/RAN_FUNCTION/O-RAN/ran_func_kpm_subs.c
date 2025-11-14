@@ -232,7 +232,8 @@ static meas_record_lst_t fill_RRU_PrbTotUl(__attribute__((unused))const kpm_act_
 static meas_record_lst_t fill_CARR_PDSCHMCSDist(const kpm_act_def_format_1_t* act_def,
                                                const size_t meas_info_idx,
                                                __attribute__((unused)) cudu_ue_info_pair_t ue_info,
-                                               __attribute__((unused)) const size_t ue_idx)
+                                               __attribute__((unused)) const size_t ue_idx,
+					       __attribute__((unused))e2_node_level_stats_t* node_stats)
 {
   const meas_info_format_1_lst_t* meas_info = &act_def->meas_info_lst[meas_info_idx];
   meas_record_lst_t meas_record = {.value = INTEGER_MEAS_VALUE};
@@ -249,7 +250,7 @@ static meas_record_lst_t fill_CARR_PDSCHMCSDist(const kpm_act_def_format_1_t* ac
   NR_du_stats_t* du_stats = &RC.nrmac[0]->du_stats;
 
   if (bin_x <= 8 && bin_y <= 3 && bin_z <= 31) {
-    meas_record.int_val = du_stats->pdsch_mcs_dist[bin_x][bin_y][bin_z];
+    meas_record.int_val = du_stats->pdsch_mcs_dist[bin_x - 1][bin_y - 1][bin_z];
   } else {
     meas_record.int_val = 0;
   }
@@ -284,11 +285,7 @@ void init_kpm_subs_data(void)
   }
 }
 
-<<<<<<< HEAD
-meas_record_lst_t get_kpm_meas_value(char* kpm_meas_name, uint32_t gran_period_ms, cudu_ue_info_pair_t ue_info, const size_t ue_idx, e2_node_level_stats_t* node_stats)
-=======
-meas_record_lst_t get_kpm_meas_value(const kpm_act_def_format_1_t* act_def, const size_t meas_info_idx, cudu_ue_info_pair_t ue_info, const size_t ue_idx)
->>>>>>> 66c10ade58 (Refactor KPM: Pass Action Definition to measurement functions)
+meas_record_lst_t get_kpm_meas_value(const kpm_act_def_format_1_t* act_def, const size_t meas_info_idx, cudu_ue_info_pair_t ue_info, const size_t ue_idx, e2_node_level_stats_t* node_stats)
 {
   const meas_info_format_1_lst_t* meas_info = &act_def->meas_info_lst[meas_info_idx];
   assert(meas_info->meas_type.type == NAME_MEAS_TYPE && "Only NAME supported");
@@ -300,11 +297,7 @@ meas_record_lst_t get_kpm_meas_value(const kpm_act_def_format_1_t* act_def, cons
   free(kpm_meas_name);
 
   kv_measure_t *kv_found = (kv_measure_t *)found_entry->data;
-<<<<<<< HEAD
-  meas_record_lst_t meas_record = kv_found->value(gran_period_ms, ue_info, ue_idx, node_stats);
-=======
-  meas_record_lst_t meas_record = kv_found->value(act_def, meas_info_idx, ue_info, ue_idx);
->>>>>>> 66c10ade58 (Refactor KPM: Pass Action Definition to measurement functions)
+  meas_record_lst_t meas_record = kv_found->value(act_def, meas_info_idx, ue_info, ue_idx, node_stats);
 
   return meas_record;
 }
