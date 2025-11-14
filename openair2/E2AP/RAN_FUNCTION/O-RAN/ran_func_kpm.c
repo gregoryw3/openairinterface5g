@@ -74,7 +74,7 @@ static meas_data_lst_t fill_kpm_meas_data_item(const kpm_act_def_format_1_t* act
   assert(data_item.meas_record_lst != NULL && "Memory exhausted");
 
   for (size_t i = 0; i < len; i++) {
-    data_item.meas_record_lst[i] = get_kpm_meas_value(act_def_fr_1, i, ue_info, ue_idx);
+    data_item.meas_record_lst[i] = get_kpm_meas_value(act_def_fr_1, i, ue_info, ue_idx, node_stats);
   }
 
   return data_item;
