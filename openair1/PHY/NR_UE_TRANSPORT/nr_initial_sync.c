@@ -244,14 +244,13 @@ void nr_scan_ssb(void *arg)
     /* time samples in buffer rxdata are used as input of FFT -> FFT results are stored in the frequency buffer rxdataF */
     /* rxdataF stores SS/PBCH from beginning of buffers in the same symbol order as in time domain */
 
-    const uint32_t rxdataF_sz = fp->samples_per_slot_wCP;
+    const uint32_t rxdataF_sz = ceil_mod(fp->samples_per_slot_wCP, 16);
     __attribute__((aligned(32))) c16_t rxdataF[fp->nb_antennas_rx][rxdataF_sz];
     for (int i = 0; i < NR_N_SYMBOLS_SSB; i++)
-      nr_slot_fep(NULL, fp, 0, i, rxdataF, link_type_dl, frame_id * fp->samples_per_frame + ssbInfo->ssbOffset, (c16_t **)rxdata);
+      nr_slot_fep(NULL, fp, 0, i, rxdataF, link_type_dl, frame_id * fp->samples_per_frame + ssbInfo->ssbOffset, rxdata);
 
     int freq_offset_sss = 0;
     int32_t metric_tdd_ncp = 0;
-    uint8_t phase_tdd_ncp;
     ssbInfo->syncRes.cell_detected = rx_sss_nr(fp,
                                                nid2,
                                                ssbInfo->targetNidCell,
@@ -259,16 +258,14 @@ void nr_scan_ssb(void *arg)
                                                ssbInfo->gscnInfo.ssbFirstSC,
                                                &ssbInfo->nidCell,
                                                &metric_tdd_ncp,
-                                               &phase_tdd_ncp,
                                                &freq_offset_sss,
                                                rxdataF);
 #ifdef DEBUG_INITIAL_SYNCH
     LOG_I(PHY,
-          "TDD Normal prefix: sss detection result; %d, CellId %d metric %d, phase %d, measured offset %d\n",
+          "TDD Normal prefix: sss detection result; %d, CellId %d metric %d, measured offset %d\n",
           ssbInfo->syncRes.cell_detected,
           ssbInfo->nidCell,
           metric_tdd_ncp,
-          phase_tdd_ncp,
           ssbInfo->syncRes.rx_offset);
 #endif
     ssbInfo->freqOffset += freq_offset_pss + freq_offset_sss;

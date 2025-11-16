@@ -65,12 +65,7 @@
 
 /************** VARIABLES *****************************************/
 
-#define PHASE_HYPOTHESIS_NUMBER       (16)
-#define INDEX_NO_PHASE_DIFFERENCE (3) /* this is for no phase shift case */
-
-/************** FUNCTION ******************************************/
-
-static const c16_t phase_nr[PHASE_HYPOTHESIS_NUMBER] = {
+static const c16_t phase_nr[] = {
     // {pi/3 ---- pi/3, -pi/3 ---- pi/3}
     {16384, -28377},
     {20173, -25821},
@@ -92,9 +87,6 @@ static const c16_t phase_nr[PHASE_HYPOTHESIS_NUMBER] = {
 void init_context_sss_nr(int amp);
 void free_context_sss_nr(void);
 
-void insert_sss_nr(int16_t *sss_time,
-                   NR_DL_FRAME_PARMS *frame_parms);
-
 bool rx_sss_nr(const NR_DL_FRAME_PARMS *frame_parms,
                int nid2,
                int target_Nid_cell,
@@ -102,7 +94,6 @@ bool rx_sss_nr(const NR_DL_FRAME_PARMS *frame_parms,
                int ssb_start_subcarrier,
                int *Nid_cell,
                int32_t *tot_metric,
-               uint8_t *phase_max,
                int *freq_offset_sss,
                c16_t rxdataF[][frame_parms->samples_per_slot_wCP]);
 #endif /* SSS_NR_H */
