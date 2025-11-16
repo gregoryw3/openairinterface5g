@@ -172,7 +172,9 @@ static int read_prach_data(ru_info_t *ru, int frame, int slot)
 
   struct xran_fh_init *fh_init = get_xran_fh_init();
   struct xran_fh_config *fh_cfg = get_xran_fh_config(0);
-  int prach_sym = get_prach_conf_duration(0);
+  int prach_sym = get_prach_conf(0).duration;
+  int prach_x = get_prach_conf(0).x;
+  int prach_y = get_prach_conf(0).y;
   struct xran_ru_config *ru_conf = &fh_cfg->ru_conf;
   int slots_per_frame = 10 << fh_cfg->frame_conf.nNumerology;
   int slots_per_subframe = 1 << fh_cfg->frame_conf.nNumerology;
@@ -180,6 +182,8 @@ static int read_prach_data(ru_info_t *ru, int frame, int slot)
   int tti = slots_per_frame * (frame) + (slot);
   uint32_t subframe = slot / slots_per_subframe;
   uint32_t is_prach_slot = xran_is_prach_slot(0, subframe, (slot % slots_per_subframe));
+  // PRACH in frame if and only if SFN % x == y
+  is_prach_slot = is_prach_slot && (frame % prach_x == prach_y);
 
   int nb_rx_per_ru = ru->nb_rx / fh_init->xran_ports;
   /* If it is PRACH slot, copy prach IQ from XRAN PRACH buffer to OAI PRACH buffer */
