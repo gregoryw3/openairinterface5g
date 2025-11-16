@@ -62,6 +62,22 @@ int *oai_oran_initialize(struct xran_fh_init *fh_init, struct xran_fh_config *fh
 oran_buf_list_t *get_xran_buffers(uint32_t port_id);
 struct xran_fh_init *get_xran_fh_init(void);
 struct xran_fh_config *get_xran_fh_config(uint32_t port_id);
-uint32_t get_prach_conf_duration(uint32_t port_id);
+
+/**
+ * @brief PRACH information necessary for the FHI
+ *
+ * @var duration PRACH duration from TS 38.211 Table 6.3.3.2-2/4
+ * @var x x from TS 38.211 Table 6.3.3.2-2/4
+ * PRACH occasion in a frame if and only if SFN % x == y
+ * @var y y from TS 38.211 Table 6.3.3.2-2/4
+ * PRACH occasion in a frame if and only if SFN % x == y
+ */
+typedef struct prach_conf_oran_s {
+  uint32_t duration;
+  int x;
+  int y;
+} prach_conf_oran_t;
+
+prach_conf_oran_t get_prach_conf(uint32_t port_id);
 
 #endif /* ORAN_INIT_H */

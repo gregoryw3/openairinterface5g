@@ -50,7 +50,7 @@ void *gxran_handle;
 
 static struct xran_fh_init g_fh_init = {0};
 static struct xran_fh_config g_fh_config[XRAN_PORTS_NUM] = {0};
-static uint32_t g_prach_conf_duration[XRAN_PORTS_NUM] = {0};
+static prach_conf_oran_t g_prach_conf[XRAN_PORTS_NUM] = {0};
 
 static uint32_t get_nSW_ToFpga_FTH_TxBufferLen(int mu, int sections)
 {
@@ -470,11 +470,12 @@ int *oai_oran_initialize(struct xran_fh_init *xran_fh_init, struct xran_fh_confi
     // retrieve and store prach duration
     uint8_t idx = xran_fh_config[o_xu_id].prach_conf.nPrachConfIdx;
     const struct xran_frame_config *fc = &xran_fh_config[o_xu_id].frame_conf;
-    g_prach_conf_duration[o_xu_id] =
-        get_nr_prach_occasion_info_from_index(idx,
-                                              fc->nNumerology > 2 ? FR2 : FR1,
-                                              fc->nFrameDuplexType == XRAN_FDD ? duplex_mode_FDD : duplex_mode_TDD)
-            .N_dur;
+    nr_prach_info_t prach_info = get_nr_prach_occasion_info_from_index(idx,
+                                                                       fc->nNumerology > 2 ? FR2 : FR1,
+                                                                       fc->nFrameDuplexType == XRAN_FDD ? duplex_mode_FDD : duplex_mode_TDD);
+    g_prach_conf[o_xu_id].duration = prach_info.N_dur;
+    g_prach_conf[o_xu_id].x = prach_info.x;
+    g_prach_conf[o_xu_id].y = prach_info.y;
   }
 
   // store config after xran initialization -- xran makes modifications to
@@ -504,9 +505,9 @@ struct xran_fh_config *get_xran_fh_config(uint32_t port_id)
   return &g_fh_config[port_id];
 }
 
-uint32_t get_prach_conf_duration(uint32_t port_id)
+prach_conf_oran_t get_prach_conf(uint32_t port_id)
 {
   struct xran_fh_init *fh_init = get_xran_fh_init();
   DevAssert(port_id < fh_init->xran_ports);
-  return g_prach_conf_duration[port_id];
+  return g_prach_conf[port_id];
 }
