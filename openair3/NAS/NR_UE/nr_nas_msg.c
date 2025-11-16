@@ -1702,11 +1702,11 @@ static void generatePduSessionEstablishRequest(nr_ue_nas_t *nas, as_nas_info_t *
   if (has_nssai_sd)
     INT24_TO_BUFFER(pdu_req->sd, &mm_msg->snssai.value[1]);
   size += 1 + 1 + nssai_len;
-  int dnnSize = strlen(nas->uicc->dnnStr);
+  int dnnSize = strlen(pdu_req->dnn);
   mm_msg->dnn.value = calloc(1, dnnSize + 1);
   mm_msg->dnn.length = dnnSize + 1;
   mm_msg->dnn.value[0] = dnnSize;
-  memcpy(mm_msg->dnn.value + 1, nas->uicc->dnnStr, dnnSize);
+  memcpy(mm_msg->dnn.value + 1, pdu_req->dnn, dnnSize);
   size += (1 + 1 + dnnSize + 1);
 
   // encode the message
@@ -1781,11 +1781,14 @@ static void send_nas_5gmm_ind(instance_t instance, const Guti5GSMobileIdentity_t
 void request_pdusession(nr_ue_nas_t *nas, int pdusession_id, int type, nssai_t nssai)
 {
   MessageDef *message_p = itti_alloc_new_message(TASK_NAS_NRUE, nas->UE_id, NAS_PDU_SESSION_REQ);
-  NAS_PDU_SESSION_REQ(message_p).pdusession_id = pdusession_id;
+  nas_pdu_session_req_t *pdu_req = &NAS_PDU_SESSION_REQ(message_p);
+  pdu_req->pdusession_id = pdusession_id;
   // 24.501: joint PDU session type IEI (0x9-, Table 8.3.1.1.1) and type (9.11.4.11)
-  NAS_PDU_SESSION_REQ(message_p).pdusession_type = 0x90 | type;
-  NAS_PDU_SESSION_REQ(message_p).sst = nssai.sst;
-  NAS_PDU_SESSION_REQ(message_p).sd = nssai.sd;
+  pdu_req->pdusession_type = 0x90 | type;
+  pdu_req->sst = nssai.sst;
+  pdu_req->sd = nssai.sd;
+  pdu_req->sd = nssai.sd;
+  snprintf(pdu_req->dnn, sizeof(pdu_req->dnn), "%s", nas->uicc->dnnStr);
   itti_send_msg_to_task(TASK_NAS_NRUE, nas->UE_id, message_p);
 }
 
