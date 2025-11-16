@@ -1396,6 +1396,23 @@ static void f1u_dl_gtp_rollback(gNB_RRC_UE_t *UE)
   }
 }
 
+/** @brief Handle F1 handover reestablishment on target DU
+ *        Per 38.401 8.7: "If the UE accessed from a gNB-DU other than the original
+ *        one, the gNB-CU should trigger the UE Context Setup procedure".
+ * @param rrc RRC instance
+ * @param UE UE context
+ * @param gNB_DU_ue_id gNB-DU UE ID */
+static void rrc_handle_f1_ho_reestab_on_target(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const uint32_t gNB_DU_ue_id)
+{
+  DevAssert(UE->ho_context != NULL && UE->ho_context->target != NULL);
+  f1_ue_data_t ue_data = cu_get_f1_ue_data(UE->rrc_ue_id);
+  RETURN_IF_INVALID_ASSOC_ID(ue_data.du_assoc_id);
+  const nr_rrc_du_container_t *du = UE->ho_context->target->du;
+  f1ap_ue_context_setup_req_t req = rrc_fill_f1_ue_context_setup(rrc, UE, du, &gNB_DU_ue_id);
+  rrc->mac_rrc.ue_context_setup_request(ue_data.du_assoc_id, &req);
+  free_ue_context_setup_req(&req);
+}
+
 static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
                                                  sctp_assoc_t assoc_id,
                                                  const NR_RRCReestablishmentRequest_IEs_t *req,
@@ -1706,13 +1723,26 @@ static void rrc_gNB_process_MeasurementReport(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
   LOG_E(NR_RRC, "Incoming Report Type: %d is not supported! \n", report_config->choice.reportConfigNR->reportType.present);
 }
 
-static int handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_RRCReestablishmentComplete_t *cplt)
+static int handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc,
+                                             gNB_RRC_UE_t *UE,
+                                             const uint32_t gNB_DU_ue_id,
+                                             const NR_RRCReestablishmentComplete_t *cplt)
 {
   NR_RRCReestablishmentComplete__criticalExtensions_PR p = cplt->criticalExtensions.present;
   if (p != NR_RRCReestablishmentComplete__criticalExtensions_PR_rrcReestablishmentComplete) {
     LOG_E(NR_RRC, "UE %d: expected presence of rrcReestablishmentComplete, but message has %d\n", UE->rrc_ue_id, p);
     return -1;
   }
+
+  /* Check if reestablishing on target DU during handover and trigger UE Context Setup if needed */
+  if (UE->ho_context != NULL && UE->ho_context->target != NULL && UE->ho_context->source != NULL) {
+    if (UE->ho_context->target->du_ue_id == gNB_DU_ue_id) {
+      LOG_W(NR_RRC, "Reestablishment Complete on target DU during handover for UE %d: trigger UE Context Setup\n", UE->rrc_ue_id);
+      rrc_handle_f1_ho_reestab_on_target(rrc, UE, gNB_DU_ue_id);
+      return -1; // UE Context Setup was triggered, nothing more to do
+    }
+  }
+
   rrc_gNB_process_RRCReestablishmentComplete(rrc, UE, cplt->rrc_TransactionIdentifier);
 
   UE->ue_reestablishment_counter++;
@@ -2127,7 +2157,8 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
 
       case NR_UL_DCCH_MessageType__c1_PR_rrcReestablishmentComplete:
         LOG_UE_UL_EVENT(UE, "Received RRCReestablishmentComplete\n");
-        handle_rrcReestablishmentComplete(rrc, UE, ul_dcch_msg->message.choice.c1->choice.rrcReestablishmentComplete);
+        const NR_RRCReestablishmentComplete_t *rc = ul_dcch_msg->message.choice.c1->choice.rrcReestablishmentComplete;
+        handle_rrcReestablishmentComplete(rrc, UE, msg->gNB_DU_ue_id, rc);
         break;
 
       default:
@@ -2616,9 +2647,20 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
   }
 
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
-  if (UE->ho_context && UE->ho_context->source && UE->ho_context->source->du && UE->ho_context->source->du->assoc_id == assoc_id) {
-    LOG_W(NR_RRC, "UE %d: UE Context Modification Required during handover, ignoring message\n", UE->rrc_ue_id);
-    return;
+  if (UE->ho_context) {
+    nr_handover_context_t *ho_ctx = UE->ho_context;
+    if (ho_ctx->source && ho_ctx->source->du && ho_ctx->source->du->assoc_id == assoc_id) {
+      LOG_W(NR_RRC, "UE %d: UE Context Modification Required during handover, ignoring message\n", UE->rrc_ue_id);
+      return;
+    } else if (ho_ctx->target && ho_ctx->target->du && ho_ctx->target->du->assoc_id == assoc_id) {
+      /** 3GPP TS 38.401 8.7 steps 9'-10': "If the UE accessed from a gNB-DU other than the original
+       * one, the gNB-CU should trigger the UE Context Setup procedure". */
+      LOG_W(NR_RRC,
+            "UE %d: UE Context Modification Required from target DU during handover, triggering UE Context Setup\n",
+            UE->rrc_ue_id);
+      rrc_handle_f1_ho_reestab_on_target(rrc, UE, required->gNB_DU_ue_id);
+      return; // UE Context Setup was triggered, nothing more to do
+    }
   }
 
   if (required->du_to_cu_rrc_information && required->du_to_cu_rrc_information->cellGroupConfig) {
@@ -3388,6 +3430,113 @@ int rrc_gNB_generate_pcch_msg(sctp_assoc_t assoc_id, const NR_SIB1_t *sib1, uint
 }
 
 /* F1AP UE Context Management Procedures */
+
+/** @brief Fill DRB to Be Setup List for F1 UE Context Setup Request
+ * Returns number of DRBs filled, 0 if none */
+static int rrc_fill_f1_drb_to_setup(const gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, f1ap_drb_to_setup_t drbs[MAX_DRBS_PER_UE])
+{
+  int nb_drb = 0;
+
+  FOR_EACH_SEQ_ARR(drb_t *, rrc_drb, &ue->drbs) {
+    DevAssert(nb_drb < MAX_DRBS_PER_UE);
+    f1ap_drb_to_setup_t *drb = &drbs[nb_drb];
+    nr_pdcp_configuration_t *pdcp = &rrc_drb->pdcp_config;
+    nb_drb++;
+    /* fetch an existing PDU session for this DRB */
+    rrc_pdu_session_param_t *pdu = find_pduSession_from_drbId(ue, rrc_drb->drb_id);
+    AssertFatal(pdu != NULL, "no PDU session for DRB ID %d\n", rrc_drb->drb_id);
+
+    drb->id = rrc_drb->drb_id;
+
+    drb->qos_choice = F1AP_QOS_CHOICE_NR;
+    drb->nr.nssai = pdu->param.nssai;
+    drb->nr.flows_len = 1;
+    drb->nr.flows = calloc_or_fail(1, sizeof(*drb->nr.flows));
+
+    /* QoS flow associated with this DRB: use first QoS flow */
+    AssertFatal(seq_arr_size(&pdu->param.qos) == 1, "only 1 Qos flow supported\n");
+    nr_rrc_qos_t *qos_param = (nr_rrc_qos_t *)seq_arr_at(&pdu->param.qos, 0);
+    DevAssert(qos_param->qos.qfi > 0);
+    drb->nr.flows[0].qfi = qos_param->qos.qfi;
+    drb->nr.flows[0].param = get_qos_char_from_qos_flow_param(&qos_param->qos);
+    /* the DRB QoS parameters: reuse the ones from the first flow */
+    drb->nr.drb_qos = drb->nr.flows[0].param;
+
+    memcpy(&drb->up_ul_tnl[0].tl_address, &rrc_drb->cuup_tunnel_config.addr.buffer, sizeof(uint8_t) * 4);
+    drb->up_ul_tnl[0].teid = rrc_drb->cuup_tunnel_config.teid;
+    drb->up_ul_tnl_len = 1;
+
+    drb->rlc_mode = rrc->configuration.um_on_default_drb ? F1AP_RLC_MODE_UM_BIDIR : F1AP_RLC_MODE_AM;
+    DevAssert(pdcp->drb.sn_size == 18 || pdcp->drb.sn_size == 12);
+    drb->dl_pdcp_sn_len = malloc_or_fail(sizeof(*drb->dl_pdcp_sn_len));
+    *drb->dl_pdcp_sn_len = pdcp->drb.sn_size == 18 ? F1AP_PDCP_SN_18B : F1AP_PDCP_SN_12B;
+    drb->ul_pdcp_sn_len = malloc_or_fail(sizeof(*drb->ul_pdcp_sn_len));
+    *drb->ul_pdcp_sn_len = pdcp->drb.sn_size == 18 ? F1AP_PDCP_SN_18B : F1AP_PDCP_SN_12B;
+  }
+  return nb_drb;
+}
+
+f1ap_ue_context_setup_req_t rrc_fill_f1_ue_context_setup(gNB_RRC_INST *rrc,
+                                                         gNB_RRC_UE_t *ue,
+                                                         const nr_rrc_du_container_t *du,
+                                                         const uint32_t *gNB_DU_ue_id)
+{
+  f1ap_drb_to_setup_t *drbs = calloc_or_fail(MAX_DRBS_PER_UE, sizeof(*drbs));
+  int nb_drb;
+  f1ap_srb_to_setup_t *srbs = calloc_or_fail(2, sizeof(*srbs));
+  byte_array_t *meas_config = NULL;
+  byte_array_t *meas_timing_config = NULL;
+  uint64_t *ue_agg_mbr = NULL;
+
+  /* Fill DRBs */
+  nb_drb = rrc_fill_f1_drb_to_setup(rrc, ue, drbs);
+
+  /* Prepare SRBs */
+  srbs[0].id = SRB1;
+  srbs[1].id = SRB2;
+
+  /* Update measurement config for target DU */
+  free_MeasConfig(ue->measConfig);
+  ue->measConfig = nr_rrc_get_measconfig(rrc, du->setup_req->cell[0].info.nr_cellid);
+  meas_config = calloc_or_fail(1, sizeof(*meas_config));
+  meas_config->buf = calloc_or_fail(1, NR_RRC_BUF_SIZE);
+  meas_config->len = do_NR_MeasConfig(ue->measConfig, meas_config->buf, NR_RRC_BUF_SIZE);
+
+  /* Prepare measurement timing config if available */
+  if (du->mtc) {
+    meas_timing_config = calloc_or_fail(1, sizeof(*meas_timing_config));
+    meas_timing_config->buf = calloc_or_fail(1, NR_RRC_BUF_SIZE);
+    meas_timing_config->len = do_NR_MeasurementTimingConfiguration(du->mtc, meas_timing_config->buf, NR_RRC_BUF_SIZE);
+  }
+
+  ue_agg_mbr = malloc_or_fail(sizeof(*ue_agg_mbr));
+  *ue_agg_mbr = 1000000000; /*bps*/
+
+  f1ap_served_cell_info_t *cell_info = &du->setup_req->cell[0].info;
+  f1ap_ue_context_setup_req_t req = {
+      .gNB_CU_ue_id = ue->rrc_ue_id,
+      .plmn.mcc = cell_info->plmn.mcc,
+      .plmn.mnc = cell_info->plmn.mnc,
+      .plmn.mnc_digit_length = cell_info->plmn.mnc_digit_length,
+      .nr_cellid = cell_info->nr_cellid,
+      .servCellIndex = 0,
+      .srbs_len = 2,
+      .srbs = srbs,
+      .drbs_len = nb_drb,
+      .drbs = drbs,
+      .cu_to_du_rrc_info.meas_config = meas_config,
+      .cu_to_du_rrc_info.meas_timing_config = meas_timing_config,
+      .gnb_du_ue_agg_mbr_ul = ue_agg_mbr,
+  };
+
+  /* If gNB_DU_ue_id is provided, set it in the request */
+  if (gNB_DU_ue_id) {
+    req.gNB_DU_ue_id = malloc_or_fail(sizeof(*req.gNB_DU_ue_id));
+    *req.gNB_DU_ue_id = *gNB_DU_ue_id;
+  }
+
+  return req;
+}
 
 //-----------------------------------------------------------------------------
 void rrc_gNB_generate_UeContextSetupRequest(const gNB_RRC_INST *rrc,
