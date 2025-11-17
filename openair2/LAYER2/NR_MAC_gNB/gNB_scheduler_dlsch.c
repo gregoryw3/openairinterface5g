@@ -592,6 +592,21 @@ static bool allocate_dl_retransmission(gNB_MAC_INST *nr_mac,
   return true;
 }
 
+static void ack_reconfig(gNB_MAC_INST *mac, NR_UE_info_t *UE)
+{
+  if (UE->reconfigSpCellConfig) {
+    // in case of reestablishment, the spCellConfig had to be released
+    // temporarily. Reapply now before doing the reconfiguration.
+    UE->CellGroup->spCellConfig = UE->reconfigSpCellConfig;
+    // UE->reconfigSpCellConfig to be NULLed after receiving reconfiguration complete
+  }
+  NR_ServingCellConfigCommon_t *scc = mac->common_channels[0].ServingCellConfigCommon;
+  /* clean BWP structures */
+  clean_bwp_structures(UE->CellGroup->spCellConfig);
+  configure_UE_BWP(mac, scc, UE, false, NR_SearchSpace__searchSpaceType_PR_common, -1, -1);
+  UE->await_reconfig = false;
+}
+
 typedef struct UEsched_s {
   float coef;
   NR_UE_info_t * UE;
@@ -865,6 +880,11 @@ static void pf_dl(gNB_MAC_INST *mac,
       .time_domain_allocation = tda,
       .tda_info = tda_info,
     };
+
+    sched_pdsch.action = NULL;
+    int srb1 = 1;
+    if (iterator->UE->await_reconfig && sched_ctrl->rlc_status[srb1].bytes_in_buffer > 0)
+      sched_pdsch.action = ack_reconfig;
 
     // Fix me: currently, the RLC does not give us the total number of PDUs
     // awaiting. Therefore, for the time being, we put a fixed overhead of 12
@@ -1186,7 +1206,6 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac, post_process_pdsch_t *pdsch, NR_UE
                      &dci_payload,
                      current_BWP->dci_format,
                      rnti_type,
-                     bwp_id,
                      sched_ctrl->search_space,
                      sched_ctrl->coreset,
                      UE->pdsch_HARQ_ACK_Codebook,
@@ -1395,5 +1414,4 @@ void nr_schedule_ue_spec(module_id_t module_id,
 
   /* PREPROCESSOR */
   gNB_mac->pre_processor_dl(gNB_mac, &pdsch);
-
 }
