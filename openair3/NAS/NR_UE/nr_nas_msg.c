@@ -1875,7 +1875,7 @@ static void handle_registration_accept(nr_ue_nas_t *nas, const uint8_t *pdu_buff
     LOG_E(NAS, "NSSAI parameters not match with allowed NSSAI. Couldn't request PDU session.\n");
   } else {
     nssai_t nssai = {nas->uicc->nssai_sst, nas->uicc->nssai_sd};
-    request_pdusession(nas, get_softmodem_params()->default_pdu_session_id, PDU_SESSION_TYPE_ETHER, nssai);
+    request_pdusession(nas, get_softmodem_params()->default_pdu_session_id, PDU_SESSION_TYPE_IPV4, nssai);
     if (get_nrUE_params()->extra_pdu_id != -1) {
       request_pdusession(nas, get_nrUE_params()->extra_pdu_id, PDU_SESSION_TYPE_IPV4, nssai);
     }
