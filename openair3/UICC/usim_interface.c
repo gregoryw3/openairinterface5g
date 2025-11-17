@@ -44,9 +44,9 @@ extern uint16_t NB_UE_INST;
       {"opc",              "USIM OPc\n",           0,         .strptr=&uicc->opcStr,               .defstrval="c42449363bbad02b66d16bc975d77cc1", TYPE_STRING,    0 }, \
       {"amf",              "USIM amf\n",           0,         .strptr=&uicc->amfStr,               .defstrval="8000",    TYPE_STRING,    0 }, \
       {"sqn",              "USIM sqn\n",           0,         .strptr=&uicc->sqnStr,               .defstrval="000000",  TYPE_STRING,    0 }, \
-      {"dnn",              "UE dnn (apn)\n",       0,         .strptr=&uicc->dnnStr,               .defstrval="oai",     TYPE_STRING,    0 }, \
-      {"nssai_sst",        "UE nssai\n",           0,         .iptr=&uicc->nssai_sst,              .defintval=1,    TYPE_INT,    0 }, \
-      {"nssai_sd",         "UE nssai\n",           0,         .iptr=&uicc->nssai_sd,               .defintval=0xffffff,  TYPE_INT,       0 }, \
+      {"dnn",              "UE dnn (apn)\n",       0,         .strptr=&uicc->dnnStr,               .defstrval=NULL,     TYPE_STRING,    0 }, \
+      {"nssai_sst",        "UE nssai\n",           0,         .iptr=&uicc->nssai_sst,              .defintval=0,        TYPE_INT,    0 }, \
+      {"nssai_sd",         "UE nssai\n",           0,         .iptr=&uicc->nssai_sd,               .defintval=0,        TYPE_INT,       0 }, \
       {"imeisv",           "IMEISV\n",             0,         .strptr=&uicc->imeisvStr,            .defstrval="6754567890123413",           TYPE_STRING,    0 }, \
   };
 
@@ -112,6 +112,23 @@ uicc_t * checkUicc(int Mod_id) {
     char uiccName[64];
     sprintf(uiccName,"uicc%d",  Mod_id);
     uiccArray[Mod_id]=(void*)init_uicc(uiccName);
+    uicc_t *uicc = uiccArray[Mod_id];
+    uicc->n_pdu_sessions = get_pdu_session_configs(Mod_id, uicc->pdu_sessions, sizeof(uicc->pdu_sessions));
+    if (uicc->n_pdu_sessions > 0) {
+      /* TODO: captures case "config not set"? */
+      pdu_session_config_t *pdu = &uicc->pdu_sessions[0];
+      AssertFatal(!uicc->dnnStr || strcmp(pdu->dnn, uicc->dnnStr) == 0,
+                  "conflicting DNN config: remove %s.dnn, set pdu_sessions.[x].dnn entry\n",
+                  uiccName);
+      AssertFatal(!uicc->nssai_sst || uicc->nssai_sst == pdu->nssai.sst,
+                  "conflicting NSSAI SST config: remove %s.nssai_sst, set pdu_sessions.[x].nssai.sst entry\n",
+                  uiccName);
+      AssertFatal(!uicc->nssai_sd || uicc->nssai_sd == pdu->nssai.sd,
+                  "conflicting NSSAI SD config: remove %s.nssai_sd, set pdu_sessions.[x].nssai.sd entry\n",
+                  uiccName);
+    } else {
+      AssertFatal(false, "to be done\n");
+    }
   }
   return (uicc_t*) uiccArray[Mod_id];  
 }
