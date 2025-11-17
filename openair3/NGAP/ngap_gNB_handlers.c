@@ -75,6 +75,37 @@ void ngap_handle_ng_setup_message(ngap_gNB_amf_data_t *amf_desc_p, int sctp_shut
         /* Decrease associated AMF number */
         amf_desc_p->ngap_gNB_instance->ngap_amf_associated_nb --;
       }
+      /* Retrieve UE context */
+      ngap_gNB_ue_context_t *ue = ngap_find_ue_for_amf(amf_desc_p);
+
+      if (ue != NULL && ue->amf_ref == amf_desc_p) {
+        NGAP_WARN("Releasing UE: gNB_ue_ngap_id=%u, amf_ue_ngap_id=%lu\n", ue->gNB_ue_ngap_id, ue->amf_ue_ngap_id);
+        /* UE context release */
+        MessageDef *msg_p;
+        msg_p = itti_alloc_new_message(TASK_NGAP, 0, NGAP_UE_CONTEXT_RELEASE_COMMAND);
+        NGAP_UE_CONTEXT_RELEASE_COMMAND(msg_p).gNB_ue_ngap_id = ue->gNB_ue_ngap_id;
+        itti_send_msg_to_task(TASK_RRC_GNB, 0, msg_p);
+
+        if (amf_desc_p->t_reconnect != -1) {
+          timer_remove(amf_desc_p->t_reconnect);
+        }
+
+        /* Clear SCTP association */
+        amf_desc_p->assoc_id = -1;
+
+        /* SCTP lookup timer */
+        long tid;
+        int rc = timer_setup(30,
+                             0,
+                             TASK_NGAP,
+                             amf_desc_p->ngap_gNB_instance->instance,
+                             TIMER_ONE_SHOT,
+                             amf_desc_p,
+                             &tid);
+        if (rc == 0) {
+          amf_desc_p->t_reconnect = tid;
+        }
+      }
 
       /* If there are no more associated AMF, inform gNB app */
       if (amf_desc_p->ngap_gNB_instance->ngap_amf_associated_nb == 0) {
@@ -777,7 +808,6 @@ static int ngap_gNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint32
 
   ue_desc_p->rx_stream = stream;
   ue_desc_p->amf_ue_ngap_id = amf_ue_ngap_id;
-  
   MessageDef *message_p = itti_alloc_new_message(TASK_NGAP, 0, NGAP_INITIAL_CONTEXT_SETUP_REQ);
   ngap_initial_context_setup_req_t * msg=&NGAP_INITIAL_CONTEXT_SETUP_REQ(message_p);
   memset(msg, 0, sizeof(*msg));
@@ -984,7 +1014,6 @@ static int ngap_gNB_handle_pdusession_setup_request(sctp_assoc_t assoc_id, uint3
 
     // S-NSSAI
     msg->pdusession[i].nssai = decode_ngap_nssai(&item_p->s_NSSAI);
-
     msg->pdusession[i].nas_pdu = create_byte_array(item_p->pDUSessionNAS_PDU->size, item_p->pDUSessionNAS_PDU->buf);
     bool ret = decodePDUSessionResourceSetup(&msg->pdusession[i].pdusessionTransfer, item_p->pDUSessionResourceSetupRequestTransfer);
     if (!ret) {

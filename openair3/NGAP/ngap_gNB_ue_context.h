@@ -78,5 +78,6 @@ void ngap_store_ue_context(const ngap_gNB_ue_context_t *ue_desc_p);
 ngap_gNB_ue_context_t *ngap_get_ue_context(uint32_t gNB_ue_ngap_id);
 ngap_gNB_ue_context_t *ngap_get_ue_context_from_amf_ue_ngap_id(uint32_t amf_ue_ngap_id);
 ngap_gNB_ue_context_t *ngap_detach_ue_context(uint32_t gNB_ue_ngap_id);
+ngap_gNB_ue_context_t *ngap_find_ue_for_amf(ngap_gNB_amf_data_t *amf_desc_p);
 
 #endif /* NGAP_GNB_UE_CONTEXT_H_ */

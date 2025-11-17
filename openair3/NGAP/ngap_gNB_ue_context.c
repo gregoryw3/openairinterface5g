@@ -92,3 +92,14 @@ struct ngap_gNB_ue_context_s *ngap_detach_ue_context(uint32_t gNB_ue_ngap_id)
   RB_REMOVE(ngap_ue_map, &ngap_ue_head, tmp);
   return tmp;
 }
+
+struct ngap_gNB_ue_context_s *ngap_find_ue_for_amf(ngap_gNB_amf_data_t *amf_desc_p)
+{
+  ngap_gNB_ue_context_t *ue = NULL;
+  RB_FOREACH (ue, ngap_ue_map, &ngap_ue_head) {
+    if (ue->amf_ref == amf_desc_p) {
+      return ue;
+    }
+  }
+  return NULL;
+}

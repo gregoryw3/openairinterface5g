@@ -202,9 +202,7 @@ void *gNB_app_task(void *args_p)
       break;
 
     case NGAP_DEREGISTERED_GNB_IND:
-      LOG_W(GNB_APP, "[gNB %ld] Received %s: associated AMF %d\n", instance, msg_name,
-            NGAP_DEREGISTERED_GNB_IND(msg_p).nb_amf);
-
+      LOG_W(GNB_APP, "[gNB %ld] Received %s: associated AMF %d\n", instance, msg_name, NGAP_DEREGISTERED_GNB_IND(msg_p).nb_amf);
       /* TODO handle recovering of registration */
       break;
 

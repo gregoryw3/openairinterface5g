@@ -59,6 +59,8 @@
 #include "s1ap_messages_types.h"
 #include "xer_encoder.h"
 #include "ds/byte_array.h"
+#include "intertask_interface.h"
+
 
 /** @brief Selects the AMF instance for a given UE based on identity information.
  *         It attempts to select an AMF using the following prioritized criteria:
@@ -164,7 +166,11 @@ int ngap_gNB_handle_nas_first_req(instance_t instance, ngap_nas_first_req_t *UEf
   // AMF selection from the Initial UE message contents
   struct ngap_gNB_amf_data_s *amf = select_amf(instance_p, UEfirstReq);
   if (amf == NULL) {
+    /* Initate UE context release */
     NGAP_WARN("No AMF is associated to the gNB\n");
+    MessageDef *msg_p = itti_alloc_new_message(TASK_NGAP, 0, NGAP_UE_CONTEXT_RELEASE_COMMAND);
+    NGAP_UE_CONTEXT_RELEASE_COMMAND(msg_p).gNB_ue_ngap_id = UEfirstReq->gNB_ue_ngap_id;
+    itti_send_msg_to_task(TASK_RRC_GNB, instance_p->instance, msg_p);
     return -1;
   }
 
