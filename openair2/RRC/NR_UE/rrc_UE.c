@@ -1179,6 +1179,7 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
       }
       if (ie->measConfig) {
         LOG_I(NR_RRC, "RRCReconfiguration includes Measurement Configuration\n");
+        nr_rrc_mac_config_req_meas(rrc->ue_id, ie->measConfig);
         nr_rrc_ue_process_measConfig(rrcNB, ie->measConfig, &rrc->timers_and_constants);
       }
       if (ie->lateNonCriticalExtension) {
@@ -2434,13 +2435,10 @@ static void apply_ema(val_init_t *vi_rsrp_dBm, float filter_coeff_rsrp, int rsrp
   *meas_init = true;
 }
 
-void nr_ue_meas_filtering(rrcPerNB_t *rrc, bool is_neighboring_cell, uint16_t Nid_cell, bool csi_meas, int rsrp_dBm)
+void nr_ue_meas_filtering(rrcPerNB_t *rrc, meas_t *meas_cell, uint16_t Nid_cell, bool csi_meas, int rsrp_dBm)
 {
-  if (is_neighboring_cell)
-    return;
-
   l3_measurements_t *l3_measurements = &rrc->l3_measurements;
-  meas_t *meas_cell = &l3_measurements->serving_cell;
+
   if (meas_cell->Nid_cell != Nid_cell) {
     meas_cell->ss_rsrp_dBm.init = false;
     meas_cell->csi_rsrp_dBm.init = false;
@@ -2451,6 +2449,14 @@ void nr_ue_meas_filtering(rrcPerNB_t *rrc, bool is_neighboring_cell, uint16_t Ni
     apply_ema(&meas_cell->csi_rsrp_dBm, l3_measurements->csi_RS_filter_coeff_rsrp, rsrp_dBm);
   else
     apply_ema(&meas_cell->ss_rsrp_dBm, l3_measurements->ssb_filter_coeff_rsrp, rsrp_dBm);
+}
+
+void nr_ue_meas_reset(meas_t *meas_cell, bool csi_meas)
+{
+  if (csi_meas)
+    meas_cell->csi_rsrp_dBm.init = false;
+  else
+    meas_cell->ss_rsrp_dBm.init = false;
 }
 
 static long get_measurement_report_interval_ms(NR_ReportInterval_t interval)
@@ -2485,6 +2491,66 @@ static long get_measurement_report_interval_ms(NR_ReportInterval_t interval)
   }
 }
 
+static int get_rsrp_value(const meas_t *cell)
+{
+  if (cell->ss_rsrp_dBm.init)
+    return cell->ss_rsrp_dBm.val;
+  if (cell->csi_rsrp_dBm.init)
+    return cell->csi_rsrp_dBm.val;
+  return INT_MAX;
+}
+
+static int get_meas_id(rrcPerNB_t *rrcNB, int report_config_id)
+{
+  for (int j = 0; j < MAX_MEAS_ID; j++) {
+    NR_MeasIdToAddMod_t *meas_id_toAddMod = rrcNB->MeasId[j];
+    if (meas_id_toAddMod && meas_id_toAddMod->reportConfigId == report_config_id)
+      return meas_id_toAddMod->measId;
+  }
+  return -1;
+}
+
+static void setup_meas_trigger(l3_measurements_t *l3_measurements,
+                               NR_EventTriggerConfig_t *event_config,
+                               int meas_id,
+                               long trigger_quantity,
+                               bool neighbor_cell_valid)
+{
+  l3_measurements->trigger_to_measid = meas_id;
+  l3_measurements->trigger_quantity = trigger_quantity;
+  l3_measurements->rs_type = event_config->rsType;
+  l3_measurements->reports_sent = 0;
+  l3_measurements->max_reports =
+      (event_config->reportAmount == NR_EventTriggerConfig__reportAmount_infinity) ? INT_MAX : (1 << event_config->reportAmount);
+  l3_measurements->report_interval_ms = get_measurement_report_interval_ms(event_config->reportInterval);
+  l3_measurements->neighbor_cell_valid = neighbor_cell_valid;
+}
+
+static void start_meas_event(l3_measurements_t *l3_measurements,
+                             rrcPerNB_t *rrcNB,
+                             NR_timer_t *event_timer,
+                             NR_EventTriggerConfig_t *event_config,
+                             int report_config_id,
+                             long trigger_quantity,
+                             bool neighbor_cell_valid,
+                             long time_to_trigger)
+{
+  nr_timer_setup(event_timer, get_event_time_to_trigger(time_to_trigger), 10);
+  nr_timer_start(event_timer);
+
+  int meas_id = get_meas_id(rrcNB, report_config_id);
+  AssertFatal(meas_id > 0, "meas_id did not found for report_config_id %i\n", report_config_id);
+
+  setup_meas_trigger(l3_measurements, event_config, meas_id, trigger_quantity, neighbor_cell_valid);
+}
+
+static void stop_meas_event(l3_measurements_t *l3_measurements, NR_timer_t *event_timer)
+{
+  nr_timer_stop(event_timer);
+  nr_timer_stop(&l3_measurements->periodic_report_timer);
+  l3_measurements->reports_sent = 0;
+}
+
 static void nr_ue_check_meas_report(NR_UE_RRC_INST_t *rrc, const uint8_t gnb_index)
 {
   rrcPerNB_t *rrcNB = rrc->perNB + gnb_index;
@@ -2503,64 +2569,90 @@ static void nr_ue_check_meas_report(NR_UE_RRC_INST_t *rrc, const uint8_t gnb_ind
       continue;
 
     NR_EventTriggerConfig_t *event_trigger_config = report_config_nr->reportType.choice.eventTriggered;
-    if (event_trigger_config->eventId.present != NR_EventTriggerConfig__eventId_PR_eventA2)
+    if (event_trigger_config->eventId.present != NR_EventTriggerConfig__eventId_PR_eventA2
+        && event_trigger_config->eventId.present != NR_EventTriggerConfig__eventId_PR_eventA3)
       continue;
 
-    struct NR_EventTriggerConfig__eventId__eventA2 *event_A2 = event_trigger_config->eventId.choice.eventA2;
-    if (event_A2->a2_Threshold.present != NR_MeasTriggerQuantity_PR_rsrp)
-      continue;
+    if (event_trigger_config->eventId.present == NR_EventTriggerConfig__eventId_PR_eventA2) {
+      struct NR_EventTriggerConfig__eventId__eventA2 *event_A2 = event_trigger_config->eventId.choice.eventA2;
+      if (event_A2->a2_Threshold.present != NR_MeasTriggerQuantity_PR_rsrp)
+        continue;
 
-    meas_t *serving_cell = &l3_measurements->serving_cell;
-    int serving_cell_rsrp = INT_MAX;
-    if (serving_cell->ss_rsrp_dBm.init == true) {
-      serving_cell_rsrp = serving_cell->ss_rsrp_dBm.val;
-    } else if (serving_cell->csi_rsrp_dBm.init == true) {
-      serving_cell_rsrp = serving_cell->csi_rsrp_dBm.val;
-    } else {
-      LOG_E(NR_RRC, "There are no RSRP measurements taken for the active cell\n");
-    }
-
-    // TS 38.133 - Table 10.1.6.1-1: SS-RSRP and CSI-RSRP measurement report mapping
-    int rsrp_threshold = event_A2->a2_Threshold.choice.rsrp - 157;
-    int rsrp_hysteresis = event_A2->hysteresis >> 1;
-
-    // TS 38.331 - 5.5.4.3 Event A2 (Serving becomes worse than threshold)
-    if (serving_cell_rsrp + rsrp_hysteresis < rsrp_threshold) {
-      if (!nr_timer_is_active(&l3_measurements->TA2) && (l3_measurements->reports_sent == 0)) {
-        nr_timer_setup(&l3_measurements->TA2, get_A2_event_time_to_trigger(event_A2->timeToTrigger), 10);
-        nr_timer_start(&l3_measurements->TA2);
-        int report_config_id = report_config->reportConfigId;
-        int meas_id = -1;
-        for (int j = 0; j < MAX_MEAS_ID; j++) {
-          NR_MeasIdToAddMod_t *meas_id_toAddMod = rrcNB->MeasId[j];
-          if (meas_id_toAddMod == NULL) {
-            continue;
-          }
-          if (meas_id_toAddMod->reportConfigId == report_config_id) {
-            meas_id = meas_id_toAddMod->measId;
-          }
-        }
-        AssertFatal(meas_id > 0, "meas_id did not found for report_config_id %i\n", report_config_id);
-
-        l3_measurements->trigger_to_measid = meas_id;
-        l3_measurements->trigger_quantity = event_A2->a2_Threshold.present;
-        l3_measurements->rs_type = event_trigger_config->rsType;
-        l3_measurements->reports_sent = 0;
-        l3_measurements->max_reports = (event_trigger_config->reportAmount == NR_EventTriggerConfig__reportAmount_infinity)
-                                           ? INT_MAX
-                                           : (1 << event_trigger_config->reportAmount);
-        l3_measurements->report_interval_ms = get_measurement_report_interval_ms(event_trigger_config->reportInterval);
-
-        LOG_W(NR_RRC,
-              "(active_cell_rsrp) %i + (rsrp_hysteresis) %i < (rsrp_threshold) %i\n",
-              serving_cell_rsrp,
-              rsrp_hysteresis,
-              rsrp_threshold);
+      meas_t *serving_cell = &l3_measurements->serving_cell;
+      int serving_cell_rsrp = get_rsrp_value(serving_cell);
+      if (serving_cell_rsrp == INT_MAX) {
+        LOG_E(NR_RRC, "There are no RSRP measurements taken for the active cell\n");
       }
-    } else if (nr_timer_is_active(&l3_measurements->TA2) && (serving_cell_rsrp - rsrp_hysteresis > rsrp_threshold)) {
-      nr_timer_stop(&l3_measurements->TA2);
-      nr_timer_stop(&l3_measurements->periodic_report_timer);
-      l3_measurements->reports_sent = 0;
+
+      // TS 38.133 - Table 10.1.6.1-1: SS-RSRP and CSI-RSRP measurement report mapping
+      int rsrp_threshold = event_A2->a2_Threshold.choice.rsrp - 157;
+      int rsrp_hysteresis = event_A2->hysteresis >> 1;
+
+      // TS 38.331 - 5.5.4.3 Event A2 (Serving becomes worse than threshold)
+      if (serving_cell_rsrp + rsrp_hysteresis < rsrp_threshold) {
+        if (!nr_timer_is_active(&l3_measurements->TA2) && (l3_measurements->reports_sent == 0)) {
+          start_meas_event(l3_measurements,
+                           rrcNB,
+                           &l3_measurements->TA2,
+                           event_trigger_config,
+                           report_config->reportConfigId,
+                           event_A2->a2_Threshold.present,
+                           false,
+                           event_A2->timeToTrigger);
+
+          LOG_W(NR_RRC,
+                "(active_cell_rsrp) %i + (rsrp_hysteresis) %i < (rsrp_threshold) %i\n",
+                serving_cell_rsrp,
+                rsrp_hysteresis,
+                rsrp_threshold);
+        }
+      } else if (nr_timer_is_active(&l3_measurements->TA2) && (serving_cell_rsrp - rsrp_hysteresis > rsrp_threshold)) {
+        stop_meas_event(l3_measurements, &l3_measurements->TA2);
+      }
+    } else if (event_trigger_config->eventId.present == NR_EventTriggerConfig__eventId_PR_eventA3) {
+      struct NR_EventTriggerConfig__eventId__eventA3 *event_A3 = event_trigger_config->eventId.choice.eventA3;
+      if (event_A3->a3_Offset.present != NR_MeasTriggerQuantityOffset_PR_rsrp)
+        continue;
+
+      meas_t *serving_cell = &l3_measurements->serving_cell;
+      meas_t *neighboring_cell = &l3_measurements->neighboring_cell[0];
+
+      int serving_cell_rsrp = get_rsrp_value(serving_cell);
+      if (serving_cell_rsrp == INT_MAX) {
+        LOG_D(NR_RRC, "There are no RSRP measurements taken for the serving cell\n");
+      }
+
+      int neighboring_cell_rsrp = get_rsrp_value(neighboring_cell);
+      if (neighboring_cell_rsrp == INT_MAX) {
+        LOG_D(NR_RRC, "There are no RSRP measurements taken for the neighboring cell\n");
+        neighboring_cell_rsrp = INT_MIN;
+      }
+
+      int rsrp_offset = event_A3->a3_Offset.choice.rsrp >> 1;
+      int rsrp_hysteresis = event_A3->hysteresis;
+
+      if (neighboring_cell_rsrp > serving_cell_rsrp + rsrp_offset + rsrp_hysteresis) {
+        if (!nr_timer_is_active(&l3_measurements->TA3) && (l3_measurements->reports_sent == 0)) {
+          start_meas_event(l3_measurements,
+                           rrcNB,
+                           &l3_measurements->TA3,
+                           event_trigger_config,
+                           report_config->reportConfigId,
+                           NR_MeasTriggerQuantityOffset_PR_rsrp,
+                           true,
+                           event_A3->timeToTrigger);
+
+          LOG_W(NR_RRC,
+                "(neighboring_cell_rsrp) %i > (serving_cell_rsrp %i) + (rsrp_offset) %i + (rsrp_hysteresis) %i\n",
+                neighboring_cell_rsrp,
+                serving_cell_rsrp,
+                rsrp_offset,
+                rsrp_hysteresis);
+        }
+      } else if (nr_timer_is_active(&l3_measurements->TA3)
+                 && (neighboring_cell_rsrp < serving_cell_rsrp + rsrp_offset - rsrp_hysteresis)) {
+        stop_meas_event(l3_measurements, &l3_measurements->TA3);
+      }
     }
   }
 }
@@ -2683,19 +2775,56 @@ void *rrc_nrue(void *notUsed)
                                              sbcch->sdu_size, sbcch->rx_slss_id);
   case NR_RRC_MAC_MEAS_DATA_IND:
 
-    LOG_D(NR_RRC, "[%s][Nid_cell %i] Received %s measurements: RSRP = %i (dBm)\n",
-          NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell? "Neighboring cell" : "Active cell",
-          NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell,
-          NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas ? "CSI meas" : "SSB meas",
-          NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);
-
     rrcPerNB_t *rrcNB = rrc->perNB + NR_RRC_MAC_MEAS_DATA_IND(msg_p).gnb_index;
-    nr_ue_meas_filtering(rrcNB,
-                         NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell,
-                         NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell,
-                         NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas,
-                         NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);
-    nr_ue_check_meas_report(rrc, NR_RRC_MAC_MEAS_DATA_IND(msg_p).gnb_index);
+    l3_measurements_t *l3_measurements = &rrcNB->l3_measurements;
+    meas_t *meas_cell = NULL;
+
+    if (NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell) {
+      uint16_t target_nid_cell = NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell;
+      for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
+        if (l3_measurements->neighboring_cell[i].Nid_cell == target_nid_cell) {
+          meas_cell = &l3_measurements->neighboring_cell[i];
+          break;
+        }
+      }
+      if (!meas_cell) {
+        for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
+          if (!l3_measurements->neighboring_cell[i].ss_rsrp_dBm.init && !l3_measurements->neighboring_cell[i].csi_rsrp_dBm.init) {
+            meas_cell = &l3_measurements->neighboring_cell[i];
+            break;
+          }
+        }
+      }
+    } else {
+      meas_cell = &l3_measurements->serving_cell;
+    }
+
+    if (!meas_cell) {
+      LOG_E(NR_RRC, "meas_cell not found!");
+      break;
+    }
+
+    if (NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell && NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm == INT_MAX) {
+      LOG_W(NR_RRC,
+            "[Nid_cell %i] Neighboring cell not detected. L3 measurements will be reset.\n",
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell);
+      meas_cell->Nid_cell = NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell;
+      nr_ue_meas_reset(meas_cell, NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas);
+    } else {
+      LOG_D(NR_RRC,
+            "[%s][Nid_cell %i] Received %s measurements: RSRP = %i (dBm)\n",
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_neighboring_cell ? "Neighboring cell" : "Active cell",
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell,
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas ? "CSI meas" : "SSB meas",
+            NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);
+
+      nr_ue_meas_filtering(rrcNB,
+                           meas_cell,
+                           NR_RRC_MAC_MEAS_DATA_IND(msg_p).Nid_cell,
+                           NR_RRC_MAC_MEAS_DATA_IND(msg_p).is_csi_meas,
+                           NR_RRC_MAC_MEAS_DATA_IND(msg_p).rsrp_dBm);
+      nr_ue_check_meas_report(rrc, NR_RRC_MAC_MEAS_DATA_IND(msg_p).gnb_index);
+    }
     break;
 
   case NR_RRC_MAC_CCCH_DATA_IND: {
@@ -3082,11 +3211,17 @@ void rrc_ue_generate_measurementReport(rrcPerNB_t *rrc, instance_t ue_id)
   l3_measurements_t *l3m = &rrc->l3_measurements;
   int rsrp_dBm = l3m->rs_type == NR_NR_RS_Type_ssb ? l3m->serving_cell.ss_rsrp_dBm.val : l3m->serving_cell.csi_rsrp_dBm.val;
   int rsrp_index = get_rsrp_index(rsrp_dBm);
+  int neighbor_rsrp_dBm =
+      l3m->rs_type == NR_NR_RS_Type_ssb ? l3m->neighboring_cell[0].ss_rsrp_dBm.val : l3m->neighboring_cell[0].csi_rsrp_dBm.val;
+  int neighbor_rsrp_index = get_rsrp_index(neighbor_rsrp_dBm);
   uint8_t size = do_nrMeasurementReport_SA(l3m->trigger_to_measid,
                                            l3m->trigger_quantity,
                                            l3m->rs_type,
                                            l3m->serving_cell.Nid_cell,
                                            rsrp_index,
+                                           l3m->neighbor_cell_valid,
+                                           l3m->neighboring_cell[0].Nid_cell,
+                                           neighbor_rsrp_index,
                                            buffer,
                                            sizeof(buffer));
 
