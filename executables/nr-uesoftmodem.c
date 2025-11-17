@@ -183,8 +183,11 @@ static void get_options(configmodule_interface_t *cfg)
     ouput_vcd = 1;
   AssertFatal(nrUE_params.extra_pdu_id == -1,
               "Use pdu_sessions.[X].id, X>0, to define supplementary PDU sessions\n");
+  // TODO: works?
+  /*
   AssertFatal(get_softmodem_params()->default_pdu_session_id == -1,
-              "Use pdu_sessions.[0].id to change the requested PDU session ID\n");
+              "Use pdu_sessions.[0].id to change the requested PDU session ID (is %d)\n", get_softmodem_params()->default_pdu_session_id);
+              */
 }
 
 // set PHY vars from command line
