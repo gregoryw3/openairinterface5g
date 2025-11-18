@@ -3975,7 +3975,8 @@ void process_addmod_bearers_cellGroupConfig(NR_UE_sched_ctrl_t *sched_ctrl, cons
   for (int i = 0; i < addmod->list.count; ++i) {
     const NR_RLC_BearerConfig_t *conf = addmod->list.array[i];
     int lcid = conf->logicalChannelIdentity;
-    nr_lc_config_t c = {.lcid = lcid};
+    int priority = conf->mac_LogicalChannelConfig->ul_SpecificParameters->priority;
+    nr_lc_config_t c = {.lcid = lcid, .priority = priority};
     nr_mac_add_lcid(sched_ctrl, &c);
   }
 }
