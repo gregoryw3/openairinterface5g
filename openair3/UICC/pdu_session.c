@@ -43,7 +43,7 @@
              {1 /*PDU_SESSION_TYPE_IPV4*/,           \
               2 /*PDU_SESSION_TYPE_IPV6*/,           \
               3 /*PDU_SESSION_TYPE_IPV4V6*/,         \
-              4 /*PDU_SESSION_TYPE_ETHER*/},         \
+              5 /*PDU_SESSION_TYPE_ETHER*/},         \
              4}},                                    \
     {.s2 = {config_check_intrange, {1, 4}}},         \
     {.s2 = {config_check_intrange, {1, 0xffffff}}},  \
