@@ -193,10 +193,23 @@ static void nr_initiate_handover(const gNB_RRC_INST *rrc,
   meas_config->len = do_NR_MeasConfig(ue->measConfig, meas_config->buf, NR_RRC_BUF_SIZE);
 
   byte_array_t *meas_timing_config = NULL;
-  if (target_du->mtc) {
-    meas_timing_config = calloc_or_fail(1, sizeof(*meas_timing_config));
-    meas_timing_config->buf = calloc_or_fail(1, NR_RRC_BUF_SIZE);
-    meas_timing_config->len = do_NR_MeasurementTimingConfiguration(target_du->mtc, meas_timing_config->buf, NR_RRC_BUF_SIZE);
+  if (target_du->mtc && ue->measConfig && ue->measConfig->measObjectToAddModList) {
+    NR_MeasObjectToAddModList_t *mo_list = ue->measConfig->measObjectToAddModList;
+    NR_ARFCN_ValueNR_t ssbFrequency0;
+    for (int i = 0; i < mo_list->list.count; i++) {
+      NR_MeasObjectToAddMod_t *mo = mo_list->list.array[i];
+      if (mo->measObject.present == NR_MeasObjectToAddMod__measObject_PR_measObjectNR) {
+        NR_MeasObjectNR_t *monr = mo->measObject.choice.measObjectNR;
+        if (i == 0) {
+          ssbFrequency0 = *monr->ssbFrequency;
+        } else if (ssbFrequency0 != *monr->ssbFrequency) {
+          meas_timing_config = calloc_or_fail(1, sizeof(*meas_timing_config));
+          meas_timing_config->buf = calloc_or_fail(1, NR_RRC_BUF_SIZE);
+          meas_timing_config->len = do_NR_MeasurementTimingConfiguration(target_du->mtc, meas_timing_config->buf, NR_RRC_BUF_SIZE);
+          break;
+        }
+      }
+    }
   }
 
   byte_array_t *hpi = malloc_or_fail(sizeof(*hpi));
