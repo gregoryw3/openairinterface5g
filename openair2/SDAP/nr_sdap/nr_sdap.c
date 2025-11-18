@@ -200,11 +200,6 @@ void create_ue_ip_if(const char *ipv4, const char *ipv6, int ue_id, int pdu_sess
 
 void create_ue_eth_if(int ue_id, int pdu_session_id)
 {
-  int default_pdu = get_softmodem_params()->default_pdu_session_id;
-  AssertFatal(default_pdu == pdu_session_id,
-              "Ethernet PDU session only on default PDU session ID %d allowed, but received for ID %d\n",
-              default_pdu,
-              pdu_session_id);
   char ifname[IFNAMSIZ];
   snprintf(ifname, IFNAMSIZ, "oaitap_ue%d", ue_id);
   const int sock = tuntap_alloc(IFF_TAP, ifname);
