@@ -316,7 +316,7 @@ void nr_feptx_tp(RU_t *ru, int frame_tx, int slot)
 }
 
 // core RX FEP routine, called by threads in RU thread-pool
-void nr_fep(void* arg)
+static void nr_fep(void *arg)
 {
   feprx_cmd_t *feprx_cmd = (feprx_cmd_t *)arg;
   RU_t *ru = feprx_cmd->ru;
@@ -333,13 +333,8 @@ void nr_fep(void* arg)
 
   int idx = aid + beam * ru->nb_rx;
   int offset = (slot % RU_RX_SLOT_DEPTH) * fp->symbols_per_slot * fp->ofdm_symbol_size;
-  for (int l = startSymbol; l <= endSymbol; l++) 
-      nr_slot_fep_ul(fp,
-                     ru->common.rxdata[idx],
-                     &ru->common.rxdataF[idx][offset],
-                     l,
-                     slot,
-                     ru->N_TA_offset);
+  for (int l = startSymbol; l <= endSymbol; l++)
+    nr_slot_fep_ul(fp, ru->common.rxdata[idx], &ru->common.rxdataF[idx][offset], l, slot, ru->N_TA_offset, ru->dft_in_levdB);
   VCD_SIGNAL_DUMPER_DUMP_FUNCTION_BY_NAME(VCD_SIGNAL_DUMPER_FUNCTIONS_PHY_PROCEDURES_RU_FEPRX+aid, 0);
 
   // Task completed in //
