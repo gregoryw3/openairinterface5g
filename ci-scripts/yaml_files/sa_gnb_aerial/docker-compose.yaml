@@ -15,7 +15,7 @@ services:
     stdin_open: true
     tty: true
     volumes:
-      - /home/fmolander/aerial_sdk:/opt/nvidia/cuBB/
+      - ~/aerial_sdk:/opt/nvidia/cuBB/
       - /lib/modules:/lib/modules
       - /dev/hugepages:/dev/hugepages
       - /usr/src:/usr/src
