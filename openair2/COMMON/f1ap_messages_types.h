@@ -69,6 +69,8 @@
 
 #define F1AP_PAGING_IND(mSGpTR)                    (mSGpTR)->ittiMsg.f1ap_paging_ind
 
+#define F1AP_POSITIONING_INFORMATION_REQ(mSGpTR) (mSGpTR)->ittiMsg.f1ap_positioning_information_req
+
 /* Length of the transport layer address string
  * 160 bits / 8 bits by char.
  */
@@ -670,5 +672,170 @@ typedef struct f1ap_reset_ack_t {
   f1ap_ue_to_reset_t *ue_to_reset; // array of num_ue_to_reset elements
   //uint16_t criticality_diagnostics; // not implemented as of now
 } f1ap_reset_ack_t;
+
+/* Structure of Position Information Transfer related NRPPA messages */
+/*NRPPA IE*/
+/* IE structures for Positioning related messages as per TS 38.473 V16.3.1*/
+/*typedef struct nrppa_f1ap_info_s {
+  uint32_t nrppa_transaction_id;
+  instance_t instance;
+  int32_t gNB_ue_ngap_id;
+  int64_t amf_ue_ngap_id;
+  uint16_t ue_rnti;
+  // routing ID
+  uint8_t *routing_id_buffer;
+  uint32_t routing_id_length; // Length of the octet string
+  // ngap_routing_id_t routing_id;
+} nrppa_f1ap_info_t;*/
+
+typedef union f1ap_bandwidth_srs_c {
+  uint8_t fR1; // (M)
+  uint8_t fR2; // (M)
+} f1ap_bandwidth_srs_u;
+
+typedef enum f1ap_bandwidth_srs_e {
+  f1ap_bandwidth_srs_pr_nothing,
+  f1ap_bandwidth_srs_pr_fR1,
+  f1ap_bandwidth_srs_pr_fR2
+} f1ap_bandwidth_srs_pr;
+
+typedef struct f1ap_bandwidth_srs_s {
+  f1ap_bandwidth_srs_pr present;
+  f1ap_bandwidth_srs_u choice;
+} f1ap_bandwidth_srs_t;
+
+typedef struct f1ap_periodicity_list_item_s {
+  uint8_t
+      periodicitySRS; // milli seconds(ms) 0.125= 0, 0.25=1,
+                      // 0.5=2,0.625=3,1=4,1.25=5,2=6,2.5=7,4=8,5=9,8=10,ms10=11,ms16=12,20=13,32=14,40=15,64=16,80=17,160=18,320=19,640=20,1280=
+                      // 21,2560=22,5120=23,10240=24
+} f1ap_periodicity_list_item_t;
+
+typedef struct f1ap_periodicity_list_s { // A_SEQUENCE_OF(struct F1AP_PeriodicityList_Item) list;
+  f1ap_periodicity_list_item_t *f1ap_periodicity_list_item;
+  uint32_t periodicity_list_length;
+} f1ap_periodicity_list_t;
+
+typedef struct f1ap_nzp_csi_rs_resource_id_s {
+  uint8_t nzp_csi_rs_resource_id;
+} f1ap_nzp_csi_rs_resource_id_t;
+
+typedef struct f1ap_ssb_s {
+  uint16_t pCI_NR;
+  uint8_t ssb_index;
+} f1ap_ssb_t;
+
+typedef struct f1ap_srs_resource_id_s {
+  uint8_t srs_resource_id;
+} f1ap_srs_resource_id_t;
+
+typedef struct f1ap_srs_pos_resource_id_s {
+  uint8_t srs_pos_resource_id;
+} f1ap_srs_pos_resource_id_t;
+
+typedef struct f1ap_dl_prs_s {
+  uint8_t prsid;
+  uint8_t dl_PRSResourceSetID;
+  uint8_t dl_PRSResourceID; // OPTIONAL
+} f1ap_dl_prs_t;
+
+typedef union f1ap_reference_signal_c {
+  f1ap_nzp_csi_rs_resource_id_t nZP_CSI_RS; // typedef long      F1AP_NZP_CSI_RS_ResourceID_t;
+  f1ap_ssb_t sSB;
+  f1ap_srs_resource_id_t sRS;
+  f1ap_srs_pos_resource_id_t positioningSRS;
+  f1ap_dl_prs_t dL_PRS;
+} f1ap_reference_signal_u;
+
+typedef struct f1ap_spatial_relation_for_resource_id_item_s {
+  f1ap_reference_signal_u referenceSignal;
+} f1ap_spatial_relation_for_resource_id_item_t;
+
+typedef struct f1ap_spatial_relation_for_resource_id_s { // A_SEQUENCE_OF(struct F1AP_SpatialRelationforResourceIDItem) list;
+  f1ap_spatial_relation_for_resource_id_item_t *f1ap_spatial_relation_for_resource_id_item;
+  uint32_t f1ap_spatial_relation_for_resource_id_length;
+} f1ap_spatial_relation_for_resource_id_t;
+
+typedef struct f1ap_spatial_relation_info_s {
+  f1ap_spatial_relation_for_resource_id_t spatialRelationforResourceID;
+} f1ap_spatial_relation_info_t;
+
+typedef union f1ap_pathloss_reference_signal_c {
+  f1ap_ssb_t sSB;
+  f1ap_dl_prs_t dL_PRS;
+} f1ap_pathloss_reference_signal_u;
+
+typedef struct f1ap_pathloss_reference_info_s {
+  f1ap_pathloss_reference_signal_u pathlossReferenceSignal;
+} f1ap_pathloss_reference_info_t;
+
+typedef struct f1ap_srs_resource_set_item_s {
+  uint8_t numSRSresourcesperset; // (O)
+  f1ap_periodicity_list_t periodicityList; // (O)
+  f1ap_spatial_relation_info_t spatialRelationInfo; // (O)
+  f1ap_pathloss_reference_info_t pathlossReferenceInfo; // (O)
+} f1ap_srs_resource_set_item_t;
+
+typedef struct f1ap_srs_resource_set__list_s { // A_SEQUENCE_OF(struct F1AP_SRSResourceSetItem) list;
+  f1ap_srs_resource_set_item_t *srs_resource_set_item;
+  uint32_t srs_resource_set_list_length;
+} f1ap_srs_resource_set__list_t;
+
+typedef struct bit_string_s {
+  uint8_t *buf; // BIT STRING body
+  size_t size; // Size of the above buffer
+  int bits_unused; // Unused trailing bits in the last octet (0..7)
+} bit_string_t;
+
+typedef union f1ap_ssb_positions_in_burst_c {
+  bit_string_t shortBitmap;
+  bit_string_t mediumBitmap;
+  bit_string_t longBitmap;
+} f1ap_ssb_positions_in_burst_u;
+
+typedef struct f1ap_ssb_tf_configuration_s { // IE 9.3.1.203 (TS 38.473 V16.3.1)
+  uint64_t sSB_frequency;
+  uint8_t sSB_subcarrier_spacing; //    kHz15= 0, kHz30 = 1, kHz60      = 2, kHz120     = 3, kHz240     = 4
+  int8_t sSB_Transmit_power;
+  uint8_t sSB_periodicity; //    ms5= 0, ms10= 1, ms20= 2, ms40= 3, ms80= 4, ms160= 5
+  uint8_t sSB_half_frame_offset;
+  uint8_t sSB_SFN_offset;
+  f1ap_ssb_positions_in_burst_u sSB_position_in_burst; /* OPTIONAL */
+  bit_string_t sFNInitialisationTime; /* OPTIONAL */
+} f1ap_ssb_tf_configuration_t;
+
+typedef struct f1ap_ssb_information_item_s {
+  f1ap_ssb_tf_configuration_t sSB_Configuration;
+  uint16_t pCI_NR;
+} f1ap_ssb_information_item_t;
+
+typedef struct f1ap_ssb_information_list_s { // A_SEQUENCE_OF(struct F1AP_SSBInformationItem) list;
+  f1ap_ssb_information_item_t *ssb_information_item;
+  uint32_t ssb_information_list_length;
+} f1ap_ssb_information_list_t;
+
+typedef struct f1ap_ssb_information_s { // IE 9.3.1.202 (TS 38.473 V16.3.1)
+  f1ap_ssb_information_list_t sSBInformationList;
+} f1ap_ssb_information_t;
+
+typedef struct f1ap_requested_SRS_transmission_characteristics_s {
+  long numberOfTransmissions; // (O) no of periodic transmission, 0= infinite no of SRS transmission, Applicable only if
+                              // Resource type IE is periodic
+  uint8_t resourceType; // (M)
+  f1ap_bandwidth_srs_t bandwidth_srs; // (M)
+  f1ap_srs_resource_set__list_t sRSResourceSetList; // (O) A_SEQUENCE_OF(struct F1AP_SRSResourceSetItem) list;
+  f1ap_ssb_information_t sSBInformation; // OPTIONAL
+
+  // TODO optional
+  /*  struct F1AP_SRSResourceSetList    *sRSResourceSetList;    // OPTIONAL
+    struct F1AP_SSBInformation  *sSBInformation;        // OPTIONAL*/
+} f1ap_requested_SRS_transmission_characteristics_t;
+
+typedef struct f1ap_positioning_information_req_s {
+  uint32_t gNB_CU_ue_id; // IE 9.3.1.4 (M)
+  uint32_t gNB_DU_ue_id; // IE 9.3.1.5 (M)
+  // nrppa_f1ap_info_t nrppa_msg_info; // TODO check if it is allowed info needed by DL nrppa info needed for UL nrppa
+  f1ap_requested_SRS_transmission_characteristics_t req_SRS_info; // IE 9.3.1.175 (O)
+} f1ap_positioning_information_req_t;
 
 #endif /* F1AP_MESSAGES_TYPES_H_ */
